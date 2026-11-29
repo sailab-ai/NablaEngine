@@ -74,9 +74,9 @@ terrain object slots, parameters) after the COM offset.
 | Contacts per world | default 32 or 64, at most 64 | default 32 / 64 / 255 (by pair count), at most 255 |
 | Contact table | 8 words; 12 with `init(contact_forces=True)` | always 12 words (with the forces) |
 | `com_body` default | `torso_link` | none |
-| Kinematics outputs | yes | models with one free tree |
+| Kinematics outputs | yes | models with one free tree; on other models through `dyn_query` (`info["kinematics_error"]`) |
 | BAM servo model | yes | yes, without deferred (mesh) pairs, at most 64 dofs |
-| Per-world `foot_torsional` / `object_size`, `gravity`, `xfrc` | `foot_torsional` only | all but `foot_torsional` |
+| Per-world `foot_torsional` / `object_size`, `gravity`, `xfrc`, `actuator_kp` / `actuator_kv` | `foot_torsional` only | all but `foot_torsional` |
 
 Neither engine takes ball joints, more than 128 bodies or dofs, condim 6 (rolling friction), or height fields as contact
 pair geoms. For condim 6, `envs.convert.to_engine(condim6_to=3)` converts the pairs to condim 3 explicitly (with a

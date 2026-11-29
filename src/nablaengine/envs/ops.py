@@ -74,7 +74,8 @@ class TorchOps:
     def __init__(self, device=None):
         import torch
         self.torch = torch
-        self.device = torch.device(device or "cuda")
+        from nablaengine import _backend
+        self.device = torch.device(device or ("cpu" if _backend.name() == "metal" else "cuda"))
         self._cache = {}
         for f in ("cos", "sin", "sqrt", "exp", "abs", "tanh", "cosh", "log1p", "maximum", "minimum", "where",
                   "stack", "zeros_like", "ones_like", "einsum", "square", "logical_and", "logical_or"):

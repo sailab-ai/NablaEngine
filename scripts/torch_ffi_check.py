@@ -247,7 +247,8 @@ def main():
     if "artifact" in sections:
         names = ("ITERATIONS", "SUBSTEPS", "CLAMP_KV", "NORMAL", "CLAMP_SOFT", "GRAD_DECAY", "DIAG", "OVERFLOW_CONTACTS",
                  "OVERFLOW_ROWS", "NONFINITE_QPOS",
-                 "NONFINITE_QVEL", "NONFINITE_CTRL", "NONFINITE_COT", "NONFINITE_SHIFT", "VARIANTS", "FWD_UNIT")
+                 "NONFINITE_QVEL", "NONFINITE_CTRL", "NONFINITE_COT", "NONFINITE_SHIFT", "VARIANTS", "FWD_UNIT",
+                 "UPLOAD_ERR_FUSED_SMEM")
         record("artifact", "constants_equal_jax_ffi",
                all(getattr(torch_ffi, n) == getattr(jax_ffi, n) for n in names))
         import subprocess

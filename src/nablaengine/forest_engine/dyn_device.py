@@ -98,7 +98,13 @@ def header(m, maxd, params=None, pw_off=3):
           f"#define PW_ARM {off('dof_armature')}\n#define PW_TMASS {off('torso_mass')}\n"
           f"#define PW_TINERT {off('torso_inertia')}\n#define PW_GRAV {off('gravity')}  // the world's gravity\n"
           f"#define KQ_GRAV_ON {int(not m.opt.disableflags & int(mujoco.mjtDisableBit.mjDSBL_GRAVITY))}\n"
-          f"#define KQ_TORSO {int('torso_mass' in lay or 'torso_inertia' in lay)}\n")
+          f"#define KQ_TORSO {int('torso_mass' in lay or 'torso_inertia' in lay or 'body_inertial' in lay)}\n")
+    if "body_inertial" in lay:
+        from nablaengine.forest_engine import body_params
+        ids = body_params.inertial_ids(m, params)
+        slot = "".join(f"(b) == {b} ? {k} : " for k, b in enumerate(ids)) + "-1"
+        h += (f"#define NIB {len(ids)}\n#define PW_INERTIAL {lay['body_inertial'][0]}\n#define CIPW (7 + 7 * NIB)\n"
+              f"#define IB_SLOT(b) ({slot})  // body -> its inertial slot, -1 none\n")
     return h
 
 
@@ -114,7 +120,8 @@ def device(params=None):
         if src.count(a) != 1:
             raise RuntimeError(f"dyn_query: the free root's gravity read found {src.count(a)} times, expected 1")
         src = src.replace(a, b)
-    if not (params and ("torso_mass" in params.fields or "torso_inertia" in params.fields)):
+    inertial = bool(params) and "body_inertial" in params.fields
+    if not (params and ("torso_mass" in params.fields or "torso_inertia" in params.fields or inertial)):
         return src
     from nablaengine.forest_engine import world_params as W
     used = 0
@@ -126,7 +133,25 @@ def device(params=None):
             used += 1
     if used != 5:
         raise RuntimeError(f"dyn_query: the torso edits of the device functions did not apply ({used} of 5)")
+    if inertial:
+        from nablaengine.forest_engine import body_params as BP
+        for a, b in ((BP.BODY_IPOS_TORSO, BP.BODY_IPOS_INERTIAL), BP.TORSO_PARAM_GUARD):
+            if src.count(a) != 1:
+                raise RuntimeError(f"dyn_query: body_inertial anchor found {src.count(a)} times: {a[:60]!r}")
+            src = src.replace(a, b)
     return src
+
+
+INERTIAL_KERNELS = (
+    ("  float com[7];  // the COM offset, the COM-offset body's mass and principal moments (KQ_TORSO)\n",
+     "  float com[CIPW];  // the COM offset, the COM-offset body's mass and moments, the inertial bodies' words\n", 1),
+    ("  float qpos[NQ], qvel[NV], zero[NV], gq[NQ], gv[NV];\n  float com[7];\n",
+     "  float qpos[NQ], qvel[NV], zero[NV], gq[NQ], gv[NV];\n  float com[CIPW];\n", 1),
+    ("  if (lane < 4 && com) s.com[3 + lane] = torso_param(com + (size_t)w * COMW + PW_OFF, lane);  // (the Jacobians: none)\n",
+     "  if (lane < 4 && com) s.com[3 + lane] = torso_param(com + (size_t)w * COMW + PW_OFF, lane);  // (the Jacobians: none)\n"
+     "  if (com) for (int i = lane; i < 7 * NIB; i += 32) s.com[7 + i] = com[(size_t)w * COMW + PW_OFF + PW_INERTIAL + i];\n",
+     1),
+)
 
 
 KERNELS = r"""
@@ -692,5 +717,11 @@ def cuda_source(m, com_body=None, params=None, pw_off=3):
     load = re.sub(r"cudaMemcpyToSymbol\(([^;]*)\);", r"cudaMemcpyToSymbolAsync(\1, 0, cudaMemcpyHostToDevice, st);",
                   load)
     assert "cudaMemcpyToSymbol(" not in load
-    src = header(m, maxd, params, pw_off) + device(params) + KERNELS.replace("@LOAD_CONSTS@", load)
+    kern = KERNELS
+    if params and "body_inertial" in params.fields:
+        for a, b, n in INERTIAL_KERNELS:
+            if kern.count(a) != n:
+                raise RuntimeError(f"dyn_query: body_inertial kernel anchor found {kern.count(a)} times: {a[:60]!r}")
+            kern = kern.replace(a, b)
+    src = header(m, maxd, params, pw_off) + device(params) + kern.replace("@LOAD_CONSTS@", load)
     return src, consts

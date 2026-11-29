@@ -6,6 +6,8 @@
 
 ## News
 
+- **2026-11-28, 1.0.5:** the PyTorch and MLX interfaces on Apple GPUs (Metal, experimental; `docs/api_torch.md`), per-world
+  actuator gains on the forest engine, fixes.
 - **2026-11-23, 1.0.2:** on PyPI: `pip install nablaengine`.
 - **2026-11-23, 1.0.1:** Pollen Robotics' Microduck with BAM servo checks (#3), and an overview of the supported
   scenes.
@@ -65,6 +67,14 @@ rejected with an error that names the missing features.
 
 Requirements: Linux x86_64, an NVIDIA GPU of compute capability 7.0 or newer (tested: V100, RTX 3090, H100, RTX PRO
 6000), Python 3.12, and a CUDA 12.x toolkit (nvcc) for the one-time build of the CUDA library (about 15 s, cached).
+
+Apple silicon (experimental): on macOS 14 or later on arm64, `nablaengine.torch_ffi` runs on the Mac's GPU through
+Metal, selected automatically (`DK_BACKEND=cuda|metal` overrides). It needs the Command Line Tools
+(`xcode-select --install`) and `pip install "nablaengine[torch,dmc]"` (`dmc`: the DeepMind Control Suite tasks; one
+command, so that pip keeps the mujoco version the package needs); `python -m nablaengine.metal.check` checks the
+installation. `nablaengine.mlx_ffi` gives the same step on MLX arrays (`nablaengine[mlx]`, no PyTorch needed). The
+JAX interface is CUDA only. Details:
+`docs/api_torch.md`, "Apple GPUs (Metal)".
 
 ## What you can simulate
 
@@ -143,9 +153,10 @@ import torch
 
 from nablaengine import fixtures, torch_ffi
 
+device = "cuda" if torch.cuda.is_available() else "cpu"   # an Apple silicon Mac: CPU tensors, the GPU through Metal
 torch_ffi.init()                       # loads the library built by `python -m nablaengine.torch_ffi build`
 z = fixtures.load_corpus("mf_s0")
-qpos, qvel, warm, ctrl, friction, com = (torch.from_numpy(z[k][:256]).cuda() for k in
+qpos, qvel, warm, ctrl, friction, com = (torch.from_numpy(z[k][:256]).to(device) for k in
                                          ("qpos", "qvel", "qacc_warmstart", "ctrl", "friction", "com"))
 ctrl.requires_grad_()
 qpos1, qvel1, warm1 = torch_ffi.step(qpos, qvel, warm, ctrl, friction, com)
@@ -162,7 +173,8 @@ fall) drops the extra ones and is flagged and counted (`docs/api.md`, Diagnostic
 
 - `docs/api.md`: the JAX interface: options, gradient modes, kinematics outputs, rollouts with `lax.scan` and
   `jax.checkpoint`, diagnostics.
-- `docs/api_torch.md`: the PyTorch interface: the build artifact, CUDA graphs, `torch.compile`, several GPUs.
+- `docs/api_torch.md`: the PyTorch interface: the build artifact, CUDA graphs, `torch.compile`, several GPUs, Apple
+  GPUs (Metal).
 - `docs/engines.md`: the two engines: which model goes where, what each supports, measurements.
 - `docs/equality.md`: equality constraints, fixed and spatial tendons, muscles (forest engine).
 - `docs/envs.md`: the DeepMind Control Suite and Brax tasks and the MuJoCo model converter.

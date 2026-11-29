@@ -44,10 +44,10 @@ class Engine:
             self.mod, self.cv = jax_ffi, lambda x: jnp.asarray(np.ascontiguousarray(x, np.float32))
         else:
             import torch
-            from nablaengine import torch_ffi
+            from nablaengine import _backend, torch_ffi
             self.info = torch_ffi.init(model=m, foot_pairs=fp, com_body=com, actuator=b)
             self.mod = torch_ffi
-            self.cv = lambda x: torch.as_tensor(np.ascontiguousarray(x, np.float32), device="cuda")
+            self.cv = lambda x: torch.as_tensor(np.ascontiguousarray(x, np.float32), device=_backend.torch_device())
 
     def forward(self, qpos, qvel, warm, ctrl, fric, act, iterations, substeps):
         B = qpos.shape[0]

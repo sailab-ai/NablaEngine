@@ -6,7 +6,7 @@ from nablaengine.g1_engine import world_params as G
 
 FOREST_FIELDS = ("foot_solref", "foot_solimp", "dof_damping", "dof_armature", "dof_frictionloss", "frictionloss_solref",
                  "frictionloss_solimp", "torso_mass", "torso_inertia", "foot_torsional", "object_size", "gravity",
-                 "xfrc", "body_inertial", "sole_thickness", "foot_offset")
+                 "xfrc", "body_inertial", "sole_thickness", "foot_offset", "actuator_kp", "actuator_kv")
 
 ADJ_GCTRL = ("  for (int i = lane; i < NU; i += 32) gctrl[(size_t)w * NU + i] = s.ubar[i];\n",
              "  for (int i = lane; i < NU; i += 32) gctrl[(size_t)w * (NU + NPARAM + 1) + i] = s.ubar[i];  // (world_params)\n"
@@ -116,9 +116,10 @@ def check(m, params, foot_pairs, com_body):
     if "object_size" in params.fields:
         from nablaengine.forest_engine import object_size
         object_size.check(m, params, com_body)
-    from nablaengine.forest_engine import world_forces, body_params, floss
+    from nablaengine.forest_engine import world_forces, body_params, floss, actuator_gains
     world_forces.check(m, params)
     floss.check(m, params)
+    actuator_gains.check(m, params)
     body_params.check(m, params, foot_pairs, com_body)
     if ("foot_solref" in params.fields or "foot_solimp" in params.fields) and not list(foot_pairs):
         raise ValueError("PhysicsParams foot_solref / foot_solimp on the forest engine: init(foot_pairs=) must name the "
@@ -178,6 +179,8 @@ def apply_params(src, m, params, part, pw_off):
             src = src.replace(a, a.replace("c_mass[b]", "ip[3]"))
         if "c_mass[" in src:
             raise RuntimeError("world_params (forest): the kinematics read c_mass outside the torso edits")
+        from nablaengine.forest_engine import kinematics as fkin
+        src = fkin.mass_guard(src)
         return body_params.inertial(_kin(src), part) if inertial else _kin(src)
     tors = "foot_torsional" in params.fields
     n = 1 if part == "engine" else 3
@@ -187,11 +190,13 @@ def apply_params(src, m, params, part, pw_off):
     if tors:
         src = G._apply(src, ((TORS_LOAD, TORS_LOAD_NEW, n),))
     from nablaengine.forest_engine import floss
+    from nablaengine.forest_engine import actuator_gains
     if part == "host":
         src = G._apply(src, G.SPLIT + (TORS_SPLIT if tors else ()))
         src = src.replace(*G.TORSO_LOAD) if torso else src
         src = body_params.inertial(src, part) if inertial else src
         src = floss.apply(src, m, params, part)
+        src = actuator_gains.apply(src, m, params, part, None)
         return body_params.iw_host(src) if body_params.iw_active(params) else src
     integ = "euler" if damped(m, params) else model_hooks.integrator(m)
     explicit = integ == "explicit"
@@ -221,6 +226,7 @@ def apply_params(src, m, params, part, pw_off):
     if "dof_armature" in params.fields:
         src = G._apply(src, ARMATURE)
     src = floss.apply(src, m, params, part)
+    src = actuator_gains.apply(src, m, params, part, integ)
     if torso:
         src = src.replace("float ip[3]", "float ip[7]")
         src = G._apply(src, TORSO_ENGINE)

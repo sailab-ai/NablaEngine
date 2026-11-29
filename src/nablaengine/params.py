@@ -8,7 +8,7 @@ import numpy as np
 WIDTHS = {"foot_solref": 2, "foot_solimp": 4, "dof_damping": "nv", "dof_armature": "nv", "dof_frictionloss": "nv",
           "frictionloss_solref": 2, "frictionloss_solimp": 4, "torso_mass": 1,
           "torso_inertia": 3, "foot_torsional": 1, "object_size": 3, "gravity": 3, "xfrc": "xfrc",
-          "body_inertial": "inertial", "sole_thickness": 1, "foot_offset": 4}
+          "body_inertial": "inertial", "sole_thickness": 1, "foot_offset": 4, "actuator_kp": "nu", "actuator_kv": "nu"}
 XFRC_WORDS = 9
 INERTIAL_WORDS = 7
 INVWEIGHT0 = ("model", "per_world", "per_world_mass")
@@ -29,6 +29,7 @@ class PhysicsParams:
     foot_bodies: tuple = ()
     foot_line: tuple = None
     foot_axis: tuple = None
+    nu: int = None
 
     def __post_init__(self):
         f = tuple(self.fields)
@@ -102,6 +103,13 @@ class PhysicsParams:
         elif fb or self.foot_line is not None or self.foot_axis is not None:
             raise ValueError("PhysicsParams foot_bodies / foot_line / foot_axis belong to the foot_offset field")
         object.__setattr__(self, "foot_bodies", fb)
+        if "actuator_kp" in f or "actuator_kv" in f:
+            if isinstance(self.nu, bool) or not isinstance(self.nu, (int, np.integer)) or self.nu < 1:
+                raise ValueError(f"PhysicsParams actuator_kp / actuator_kv: nu={self.nu!r}, the model's actuator count "
+                                 "(their width), is required: PhysicsParams(..., nu=model.nu)")
+            object.__setattr__(self, "nu", int(self.nu))
+        elif self.nu is not None:
+            raise ValueError("PhysicsParams nu belongs to the actuator_kp / actuator_kv fields")
         if self.invweight0 not in INVWEIGHT0:
             raise ValueError(f"PhysicsParams invweight0={self.invweight0!r}: one of {INVWEIGHT0}")
         if self.invweight0 != "model" and not f:
@@ -115,7 +123,8 @@ class PhysicsParams:
         out, o = {}, 0
         for f in self.fields:
             w = (nv if WIDTHS[f] == "nv" else XFRC_WORDS * len(self.xfrc_bodies) if WIDTHS[f] == "xfrc"
-                 else INERTIAL_WORDS * len(self.inertial_bodies) if WIDTHS[f] == "inertial" else WIDTHS[f])
+                 else INERTIAL_WORDS * len(self.inertial_bodies) if WIDTHS[f] == "inertial"
+                 else self.nu if WIDTHS[f] == "nu" else WIDTHS[f])
             out[f] = (o, w)
             o += w
         return out
@@ -126,7 +135,7 @@ class PhysicsParams:
     def key(self):
         """The build's key: the field names, and with object_size its geom and maximum, with xfrc its bodies, with
         body_inertial its bodies, with sole_thickness its geoms and normal, with foot_offset its feet, line and axis,
-        and a per-world invweight0 (as the last entry)."""
+        with actuator_kp / actuator_kv nu, and a per-world invweight0 (as the last entry)."""
         extra = {}
         if "object_size" in self.fields:
             extra.update(size_geom=self.size_geom, object_size_max=list(self.object_size_max))
@@ -139,6 +148,8 @@ class PhysicsParams:
         if "foot_offset" in self.fields:
             extra.update(foot_bodies=list(self.foot_bodies), foot_line=list(self.foot_line),
                          foot_axis=list(self.foot_axis))
+        if "actuator_kp" in self.fields or "actuator_kv" in self.fields:
+            extra.update(nu=self.nu)
         if self.invweight0 != "model":
             extra.update(invweight0=self.invweight0)
         return list(self.fields) + ([extra] if extra else [])
@@ -163,6 +174,11 @@ class PhysicsParams:
             o, w = lay["frictionloss_solref"]
             if not np.all(out[:, o:o + w] > 0):
                 raise ValueError("PhysicsParams.pack: frictionloss_solref takes the standard form (both entries > 0)")
+        for f in ("actuator_kp", "actuator_kv"):
+            if f in lay:
+                o, w = lay[f]
+                if not np.all(out[:, o:o + w] >= 0):
+                    raise ValueError(f"PhysicsParams.pack: {f} below 0 (or not a number)")
         if "object_size" in lay:
             o, w = lay["object_size"]
             sz = out[:, o:o + w]
@@ -179,7 +195,8 @@ class PhysicsParams:
         """The model's own values per field (one world), e.g. as pack(**defaults) for an unchanged world (com_body: the
         torso fields' body, default the G1's, and object_size's default body; the foot fields take the first foot
         pair's; gravity: opt.gravity; xfrc: zero wrenches, each point at its body's COM, body_ipos; body_inertial: each
-        body's body_mass, body_inertia and a zero COM offset, (k, 7); sole_thickness: 0; foot_offset: zeros)."""
+        body's body_mass, body_inertia and a zero COM offset, (k, 7); sole_thickness: 0; foot_offset: zeros;
+        actuator_kp: gainprm[:, 0]; actuator_kv: -biasprm[:, 2])."""
         import mujoco
         from nablaengine.g1_engine import source
         fp = list(foot_pairs)
@@ -235,6 +252,10 @@ class PhysicsParams:
             out["sole_thickness"] = np.zeros(1, np.float32)
         if "foot_offset" in self.fields:
             out["foot_offset"] = np.zeros(4, np.float32)
+        if "actuator_kp" in self.fields:
+            out["actuator_kp"] = np.asarray(m.actuator_gainprm[:, 0], np.float32)
+        if "actuator_kv" in self.fields:
+            out["actuator_kv"] = np.asarray(-m.actuator_biasprm[:, 2], np.float32)
         if "object_size" in self.fields:
             from nablaengine._optional import FOREST, load
             object_size = load("nablaengine.forest_engine", FOREST, "object_size")

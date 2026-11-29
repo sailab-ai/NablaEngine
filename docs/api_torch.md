@@ -8,10 +8,11 @@ and defaults, and bitwise the same outputs and gradients on the same GPU (`scrip
 import torch
 from nablaengine import fixtures, torch_ffi
 
-torch_ffi.init()                         # builds the CUDA library on first use (nvcc), then loads it from the cache
+device = "cuda" if torch.cuda.is_available() else "cpu"   # an Apple silicon Mac: CPU tensors (below)
+torch_ffi.init()                         # builds the library on first use, then loads it from the cache
 z = fixtures.load_corpus("mf_s0")
 B = 256
-qpos, qvel, warm, ctrl, friction, com = (torch.from_numpy(z[k][:B]).cuda() for k in
+qpos, qvel, warm, ctrl, friction, com = (torch.from_numpy(z[k][:B]).to(device) for k in
                                          ("qpos", "qvel", "qacc_warmstart", "ctrl", "friction", "com"))
 
 ctrl.requires_grad_()
@@ -23,7 +24,8 @@ Per-world physics parameters (`init(params=...)`, `nablaengine.params.PhysicsPar
 "Per-world physics parameters"): `com` carries them and `backward` returns `g_params` and `g_friction` as fifth and
 sixth outputs. That includes the forest engine's per-world `gravity` and external wrenches `xfrc`, and the joint dry
 friction fields `dof_frictionloss`, `frictionloss_solref`, `frictionloss_solimp` (bitwise the JAX interface's results;
-`docs/api.md` "Joint dry friction per world").
+`docs/api.md` "Joint dry friction per world"), and the actuator gains `actuator_kp`, `actuator_kv` (`docs/api.md`
+"Actuator gains per world").
 
 ## Installation and the build artifact
 
@@ -55,7 +57,7 @@ On a V100 (sm_70) install a PyTorch build that still targets sm_70, e.g. the CUD
 | `build(arch, ...)`, `python -m nablaengine.torch_ffi build` | | the artifact for an architecture (mujoco and nvcc needed) |
 | `step(qpos, qvel, warm, ctrl, friction, com, *, iterations=10, substeps=4, clamp_kv=0, normal=3, clamp_soft=None, grad_decay=1.0, kinematics=False, contacts=False, cone_mu=0.0, impulse_clip=None)` | `step` | a `torch.autograd.Function`; the tape is written only when an input requires grad; `warm'` is not differentiable; `contacts=True` appends the last substep's contact table after `warm'` (not differentiable; eager mode: the tensor `last_contacts()` reads; with `contact_grad=True` and an input that requires grad: a differentiable copy) |
 | `contact_table(con, substeps=None)`, `last_contacts(device=None)` | `contact_table` | the contact output as a dict (valid, pair, dist, pos, normal; force and force_normal with the forces; per-substep tables, tangents, terrain element and foot wrenches with those options, as `jax_ffi.contact_table`) |
-| `kinematics(qpos, qvel, com)` | `kinematics` | differentiable in `qpos` and `qvel` |
+| `kinematics(qpos, qvel, com)` | `kinematics` | differentiable in `qpos` and `qvel`; on forest models the library's kinematics kernels do not cover (`info["kinematics_error"]`: several trees, free bodies other than body 1, slides) it, and `step` / `forward` / `backward` with kinematics, use `nablaengine.dyn_query`'s kinematics as `jax_ffi` does (needs `init(model=...)`; `docs/api.md` "Dynamics queries"); otherwise such a model raises `ValueError` |
 | `scale_grad(tree, gamma)` | `scale_grad` | on a pytree of tensors (`torch.utils._pytree`); non-floating leaves pass through |
 | `forward(...)`, `backward(...)` | `forward`, `backward` | without autograd; the same outputs, `info` included; `forward(contacts=True)` as JAX's |
 | `diagnostics(device=None)`, `read_diagnostics(device=None, reset=True)` | `diagnostics`, `read_diagnostics` | the counters of `jax_ffi.DIAG`, kept per device (below) |
@@ -119,3 +121,94 @@ are kept per device. Data-parallel use puts one batch of worlds on each GPU. On 
 results are bitwise the same on every device (`scripts/torch_ffi_check.py`, section `multigpu`, which also checks
 `jax_ffi` on several JAX devices).
 
+## Apple GPUs (Metal)
+
+Experimental. On macOS 14 or later on arm64, `import nablaengine.torch_ffi` gives the Metal backend
+(`nablaengine.metal.ffi`): the same functions, the physics on the Mac's GPU. `DK_BACKEND=cuda|metal` overrides the
+choice (`docs/configuration.md`). The JAX interface is CUDA only: `jax_ffi.init` raises `ImportError` on Metal.
+
+```bash
+xcode-select --install                    # the Command Line Tools: clang preprocesses the engine's source
+pip install "nablaengine[torch,dmc]"         # in one command: dm_control then fits nablaengine's mujoco 3.17
+python -m nablaengine.metal.check         # the G1 and a DMC task against MuJoCo C
+python examples/train_bptt.py             # from a checkout: cartpole-balance by backpropagation through time
+```
+
+- Tensors are CPU tensors: the engine reads and writes them in memory the GPU shares. PyTorch's MPS device is not
+  used. `envs.make(..., backend="torch")` defaults to the CPU device there.
+- There is no build step (`python -m nablaengine.torch_ffi build` does nothing): `init()` translates the model's
+  source to Metal and compiles it (3-8 s), cached in `~/.cache/nablaengine_metal` (`DK_METAL_CACHE`). Xcode's Metal
+  compiler makes an offline library where it is installed; without it the Metal framework compiles the source at
+  run time in every process, with the same results (`DK_METAL_RUNTIME=1` forces that). `swiftc` and Xcode are
+  optional: a prebuilt host library is part of the package.
+- Differentiated steps keep their tapes until their backward, in pools of `DK_METAL_FFI_SLOTS` (default 40) slots
+  that grow as a window needs.
+- A step or backward with another adjoint variant (`clamp_kv`, `normal`) than `init()`'s builds that variant once;
+  not in a terrain build.
+- `diagnostics()` / `read_diagnostics()` report the call, world, overflow and backward-row counters; the others read 0.
+- Not on Metal (they raise): `capacity_diag`, `contact_surrogate`, `contact_grad`,
+  `clamp_soft`, `cone_mu`, `impulse_clip`, terrain object slots and `terrain_material`.
+- Results are not bitwise those of a CUDA GPU (float32 rounding; the Metal builds also use faster factorizations
+  that are off by default on CUDA).
+
+Measured on an Apple M4 Pro (16-core GPU, macOS 27.2.1; older macOS versions are untested), with
+`python -m nablaengine.metal.check`. Against float64 MuJoCo C, median relative error of one
+control step's qvel and of its gradients along random directions (central differences):
+
+| model | forward | gradients (joints / qvel / ctrl) |
+|---|---|---|
+| G1 (256 / 16 states) | 4.9e-7 | 1.9e-5 / 2.5e-6 / 4.0e-6 |
+| cartpole-swingup (256 / 16 states) | 1.3e-8 | 4.4e-8 / 5.3e-8 / 8.1e-8 |
+
+Speed of the G1 (forest engine, 4 substeps per control step), env-steps per second:
+
+| | worlds | forward | forward + backward | peak memory |
+|---|---|---|---|---|
+| the engine alone, 25 steps per command buffer | 1024 | 132k | 98k | |
+| the engine alone, 25 steps per command buffer | 4096 | 138k | 103k | |
+| `torch_ffi.step`, a differentiable window of 64 steps | 1024 | 143k | 96k | 2.1 GB |
+| `torch_ffi.step`, a differentiable window of 64 steps | 2048 | 151k | 105k | 4.0 GB |
+
+On the same machine, MuJoCo C (`mujoco.rollout`, 12 threads, the same model and solver settings) steps the G1 at
+52k env-steps/s at 1024 worlds and 55k at 4096, forward only.
+
+`examples/train_bptt.py` with its defaults (cartpole-balance, 256 worlds, windows of 128 steps, 300 updates) trains in
+53-60 s; the policy's return in dm_control is 998.5 of 1000 (mean of 10 episodes).
+
+### MLX
+
+Experimental. `nablaengine.mlx_ffi` has `init`, `step` and `forward` on `mx.array`, on the same Metal backend, without
+PyTorch (`pip install "nablaengine[mlx]"`):
+
+```python
+import mlx.core as mx
+
+from nablaengine import fixtures, mlx_ffi
+
+mlx_ffi.init()                         # the G1 on the Mac's GPU (the Metal backend)
+z = fixtures.load_corpus("mf_s0")
+qpos, qvel, warm, ctrl, friction, com = (mx.array(z[k][:256]) for k in
+                                         ("qpos", "qvel", "qacc_warmstart", "ctrl", "friction", "com"))
+qpos1, qvel1, warm1 = mlx_ffi.step(qpos, qvel, warm, ctrl, friction, com)   # one control step: 4 substeps of 5 ms
+
+
+def loss(ctrl):
+    q, v, _ = mlx_ffi.step(qpos, qvel, warm, ctrl, friction, com)
+    return (v ** 2).sum()
+
+
+g = mx.grad(loss)(ctrl)                # through the analytic adjoint
+```
+
+- `init` takes `torch_ffi.init`'s options and uses the same builds and cache. Shapes and dtypes are `torch_ffi`'s:
+  float32, the worlds as the leading dimension.
+- `step` is differentiable with `mx.grad` / `mx.vjp` in `qpos`, `qvel` and `ctrl` (`warm`, `friction` and `com` get
+  zero gradients); its backward runs the step's forward again with a tape. `forward` also returns the per-world info
+  and has no gradients.
+- Results are bitwise those of `torch_ffi` on Metal (G1 and cartpole-swingup, forward and gradients);
+  `python -m nablaengine.metal.check --api mlx` checks them against MuJoCo C.
+- Each call copies its inputs into the engine's buffers and its outputs into new arrays. M4 Pro, G1, env-steps per
+  second (forward / step + backward): 136k / 56k at 1024 worlds, 147k / 62k at 4096 (`torch_ffi`: 135k / 95k,
+  147k / 106k).
+- Not covered: the kinematics and contact outputs, gradients of per-world physics parameters, BAM, terrain builds,
+  `mx.compile`. On other platforms `import nablaengine.mlx_ffi` raises `ImportError`.

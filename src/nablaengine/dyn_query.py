@@ -193,9 +193,6 @@ def _resolve(model, foot_pairs, com_body, params):
         raise ValueError("nablaengine.dyn_query: models with per-world fixture placements are not supported")
     if params:
         world_params.check(m, params, fp, com)
-        if "body_inertial" in params.fields:
-            raise ValueError("nablaengine.dyn_query: PhysicsParams body_inertial is not supported by the queries yet "
-                             "(nor the kinematics outputs of models the step library's kernels do not cover)")
     return m, fp, com, params
 
 
@@ -246,6 +243,13 @@ def _default_com(m, com_body, params, pw_off=3):
         if "torso_inertia" in lay:
             o, n = lay["torso_inertia"]
             row[pw_off + o:pw_off + o + n] = m.body_inertia[b]
+        if "body_inertial" in lay:
+            from nablaengine.forest_engine import body_params
+            o, n = lay["body_inertial"]
+            x = np.zeros((n // 7, 7), np.float32)
+            for i, bid in enumerate(body_params.inertial_ids(m, params)):
+                x[i, 0], x[i, 1:4] = m.body_mass[bid], m.body_inertia[bid]
+            row[pw_off + o:pw_off + o + n] = x.ravel()
     return row
 
 
@@ -654,32 +658,51 @@ def _torch_kin_fn():
         @staticmethod
         def backward(ctx, *g):
             q, v, c = ctx.saved_tensors
-            lib, dev, st = _tlib(q.device)
-            B, nb, nq = q.shape[0], _T["info"]["nbody"], _T["info"]["nq"]
-            shapes = [(B, nq), (B, nb, 3), (B, nb, 4), (B, nb, 6), (B, nb, 3)]
-            g = [torch.zeros(s, dtype=torch.float32, device=q.device) if x is None else x.to(torch.float32).contiguous()
-                 for x, s in zip(g, shapes)]
-            gq, gv = torch.empty_like(q), torch.empty_like(v)
-            with torch.cuda.device(dev):
-                _tcheck(lib.dq_kinematics_vjp(st, B, q.data_ptr(), v.data_ptr(), c.data_ptr(),
-                                              *[x.data_ptr() for x in g], None, None, gq.data_ptr(), gv.data_ptr()),
-                        "k_dq_kin_vjp")
+            gq, gv = _torch_kin_vjp(q, v, c, g)
             return gq, gv, None
 
     return Kin
 
 
+def _torch_kin_vjp(q, v, c, g):
+    import torch
+    lib, dev, st = _tlib(q.device)
+    B, nb, nq = q.shape[0], _T["info"]["nbody"], _T["info"]["nq"]
+    shapes = [(B, nq), (B, nb, 3), (B, nb, 4), (B, nb, 6), (B, nb, 3)]
+    g = [torch.zeros(s, dtype=torch.float32, device=q.device) if x is None else x.detach().to(torch.float32).contiguous()
+         for x, s in zip(g, shapes)]
+    gq, gv = torch.empty_like(q), torch.empty_like(v)
+    with torch.cuda.device(dev):
+        _tcheck(lib.dq_kinematics_vjp(st, B, q.data_ptr(), v.data_ptr(), c.data_ptr(),
+                                      *[x.data_ptr() for x in g], None, None, gq.data_ptr(), gv.data_ptr()),
+                "k_dq_kin_vjp")
+    return gq, gv
+
+
+def _torch_com(com, B, device):
+    import torch
+    row = torch.as_tensor(_T["com_row"], device=device)
+    if com is None:
+        return row.expand(B, -1)
+    if com.shape[1] < row.shape[0]:
+        return torch.cat([com.to(torch.float32), row[com.shape[1]:].expand(B, -1)], dim=1)
+    return com
+
+
 def torch_kinematics(qpos, qvel, com=None):
     """(qpos_n, xpos, xquat, cvel, subtree_com) as kinematics(), differentiable (torch.autograd) in qpos and qvel;
     com (B, com_words), (B, 3) or None."""
-    import torch
     if "kin_fn" not in _T:
         _T["kin_fn"] = _torch_kin_fn()
     _tlib(qpos.device)
-    B = qpos.shape[0]
-    row = torch.as_tensor(_T["com_row"], device=qpos.device)
-    if com is None:
-        com = row.expand(B, -1)
-    elif com.shape[1] < row.shape[0]:
-        com = torch.cat([com.to(torch.float32), row[com.shape[1]:].expand(B, -1)], dim=1)
-    return _T["kin_fn"].apply(qpos, qvel, com)
+    return _T["kin_fn"].apply(qpos, qvel, _torch_com(com, qpos.shape[0], qpos.device))
+
+
+def torch_kinematics_backward(qpos, qvel, com, g_qpos_n, g_xpos, g_xquat, g_cvel, g_subtree_com):
+    """(g_qpos (B, nq), g_qvel (B, nv)) of torch_kinematics at (qpos, qvel, com) for its outputs' cotangents (None:
+    zeros), as kinematics_backward (no autograd)."""
+    import torch
+    _tlib(qpos.device)
+    q, v = qpos.detach().to(torch.float32).contiguous(), qvel.detach().to(torch.float32).contiguous()
+    c = _torch_com(com, q.shape[0], q.device).detach().to(torch.float32).contiguous()
+    return _torch_kin_vjp(q, v, c, (g_qpos_n, g_xpos, g_xquat, g_cvel, g_subtree_com))

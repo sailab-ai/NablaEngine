@@ -19,7 +19,7 @@ knobs. There are two kinds of `DK_*` knobs:
 | `NVCC` | `$NVCC`, `nvcc` on `PATH`, `$CUDA_HOME/bin/nvcc`, pip `nvidia.cuda_nvcc`, `/usr/local/cuda/bin/nvcc` | nvcc for every build; use CUDA 12.x (sm_120 needs 12.8+) | yes (another nvcc gives other binaries) |
 | `CUDA_HOME` | unset | `$CUDA_HOME/bin/nvcc` is an nvcc candidate | as `NVCC` |
 | `DK_ARCH` | first visible GPU's | build target (`sm_70`, `sm_86`, `sm_90`, `sm_120`, ...); set it to build without a GPU | yes if not the GPU's own architecture |
-| `DK_BUILD_JOBS` | CPU count | parallel nvcc / ptxas units; lower it on machines with little RAM per core | no |
+| `DK_BUILD_JOBS` | CPU count, at most one per 3 GB of available host memory | parallel nvcc / ptxas units of a library build; lower it if a build is killed for lack of host memory | no |
 | `DK_CACHE_DIR` | `$XDG_CACHE_HOME/nablaengine`, else `~/.cache/nablaengine` | where built libraries are kept (never pruned) | no |
 | `XDG_CACHE_HOME` | `~/.cache` | see `DK_CACHE_DIR` | no |
 | `DK_TORCH_ARTIFACT` | the cache's `torch_<arch>_current.json` | PyTorch artifact to load | no |
@@ -46,8 +46,22 @@ knobs. There are two kinds of `DK_*` knobs:
 | `DK_GJK_MJ4` | `0` | `1`: MuJoCo Warp's newer GJK termination rule | only in degenerate GJK cases |
 | `DK_CCD_NT` | `4` | tangents per pass in the native-CCD contact VJP: 1, 2, 3, 4, 6 or 12; larger is faster and uses more local memory | n > 1: rounding |
 | `DK_MIDPHASE` (experimental) | `auto` | forest collision mid-phase: `auto` (models naming groups), `0`, `1` (node level), `2` (node and group level) | rounding (contact order) |
-| `DK_FOREST_LATENCY` (experimental) | `0` | `1`: two warps per world for small batches (faster below a few hundred worlds, slower above) | no |
+| `DK_FOREST_LATENCY` (experimental) | `0` | `1`: two warps per world for small batches (faster below a few hundred worlds, slower above); with mesh pairs `k_pre` collides them itself (V100, a hand with a mesh palm and a cube: forward -31% at 16 worlds) | no |
+| `DK_FOREST_FUSED` (experimental) | `0` | `1`: the forest FFI forward as one kernel per control step (`k_substep`) instead of two per substep, for small batches (RTX 3090, G1: 0.45 -> 0.41 ms at 1 world, 2.65 -> 8.60 ms at 4096). Not with the G1 engine, `DK_FOREST_LATENCY=1`, noslip or more than 64 dofs (`ValueError`); `init()` reports `forward: "fused"` | rounding on some models (bitwise on the G1) |
+| `DK_FOREST_TREE_CHOL` (experimental) | `0` | tree-sparse Cholesky for forest models with at most 64 dofs in one tree. `mass`: the mass-matrix factors; `1`: also the Newton factor where every contact pair is with a world geom or within one chain and there are no equality or tendon rows (e.g. Microduck). Other models: no effect (a warning). `init()` reports `tree_chol` | rounding |
+| `DK_TREE_CHOL_EMIT` (experimental) | `straight` | form of `DK_FOREST_TREE_CHOL`'s code: `straight`, `tables`, or `recip` (reciprocal pivots; RTX 3090, Microduck, 4096 worlds: forward + backward 3.20 -> 2.78 ms per control step) | `straight` / `tables`: no; `recip`: rounding |
+| `DK_FOREST_REUSE_SMALL` (experimental) | `0` | `1`: forest models with at most 32 dofs re-use the Newton factor while no row changes zone (RTX 3090, Microduck, 4096 worlds: forward 2.50 -> 2.32 ms per control step); no effect where `DK_FOREST_TREE_CHOL=1` takes the Newton factor | no |
+| `DK_FOREST_BAM_C2` (experimental) | `0` | `1`: forest BAM builds (`actuator="bam"`, at most 32 bodies) run the backward's pass through M(q) as channel-2-only sweeps (RTX 3090, 4096 worlds, forward + backward: Microduck 4.04 -> 3.76 ms, G1 7.6 -> 6.9 ms) | rounding (gradients; the forward bitwise) |
 | `DK_FOREST_CHOL_BLK` (experimental) | `0` | `1`: register-blocked Cholesky for forest models with 44-64 dofs (faster from 44 dofs on V100) | 49-64 dofs on V100: no; otherwise rounding |
+
+### Apple GPUs (Metal)
+
+| variable | default | effect | changes results? |
+|---|---|---|---|
+| `DK_BACKEND` | `metal` on macOS arm64, else `cuda` | the backend behind `nablaengine.torch_ffi`: `cuda` (the CUDA library) or `metal` (Apple GPUs, `docs/api_torch.md`) | yes: the backends are not bitwise the same |
+| `DK_METAL_CACHE` | `~/.cache/nablaengine_metal` | where the Metal builds are kept | no |
+| `DK_METAL_FFI_SLOTS` | `40` | tape slots per pool; pools are added as a differentiable window needs them | no |
+| `DK_METAL_RUNTIME` | `0` | `1`: compile the Metal source at run time even where Xcode's offline compiler is installed (without it, always) | no |
 
 ### Per-architecture code generation
 
@@ -102,7 +116,7 @@ curve; `"bam"` changes the step signature (state `act`) and every result. For ve
 
 | macro | default | effect | changes results? |
 |---|---|---|---|
-| `DK_ADJ_STAGE` | `3` | adjoint coverage: 1 smooth dynamics; 2 + limits and world-geom contacts; 3 + body-body contacts (`jax_ffi` passes `$DK_ADJ_STAGE`) | yes (gradients) |
+| `DK_ADJ_STAGE` | `3` | adjoint coverage: 1 smooth dynamics; 2 + limits and world-geom contacts; 3 + body-body contacts (`jax_ffi` passes `$DK_ADJ_STAGE`). `auto` (experimental): 2 on the forest engine where no contact pair joins two moving bodies (then bitwise 3's gradients), else 3 | 1, 2: yes (gradients); `auto`: no |
 | `DK_ADJ_CLAMP_KV` | `1` | clamped actuators in the adjoint (the FFI's `clamp_kv`) | yes (gradients) |
 | `DK_ADJ_NORMAL`, `DK_ADJ_NORMAL_EPS` | `3`, `1e-3f` | self-contact normal derivative (the FFI's `normal`) and its eps | yes (gradients) |
 | `DK_ADJ_PARALLEL`, `DK_ADJ_PARALLEL_EPS` | `DK_ADJ_NORMAL != 0`, `1.2e-3f` | hold near-parallel capsule-capsule parameters constant | yes (near-parallel states) |

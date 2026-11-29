@@ -19,6 +19,7 @@ DIAG = ("fwd_calls", "fwd_worlds", "fwd_unsupported_worlds", "fwd_iteration_limi
 OVERFLOW_CONTACTS, OVERFLOW_ROWS = 4, 16
 _OVERFLOW_WARN = [os.environ.get("DK_OVERFLOW_WARN", "0") not in ("", "0")]
 NONFINITE_QPOS, NONFINITE_QVEL, NONFINITE_CTRL, NONFINITE_COT, NONFINITE_SHIFT = 1, 2, 4, 8, 16
+UPLOAD_ERR_FUSED_SMEM = -2
 VARIANTS = tuple((kv, n) for kv in (0, 1, 2) for n in (0, 1, 2, 3))
 FWD_UNIT = "dk_fwd"
 ARTIFACT_VERSION = 1
@@ -34,6 +35,7 @@ def _tag(v):
 _LOCK = threading.Lock()
 _STATE = {}
 _READY = set()
+_BUILT = {}
 _DIAG = {}
 _DIAG_ON = [True]
 
@@ -222,6 +224,7 @@ def build(arch, model_dir=None, model=None, foot_pairs=None, set_current=True, t
     rec = g1_tape.rec_words(m, mc, g1_tape.kind(terrain), mr_in, **({"motor": True} if motor is not None else {}))
     if bam is not None:
         rec += jax_ffi._bam_tape_words(m)
+    rec += jax_ffi._gain_tape_words(m, params)
     units["dk_torch.cu"], defines["dk_torch.cu"] = _torch_unit(m, rec), []
     if capacity_diag:
         from nablaengine._optional import FOREST, load as _load
@@ -245,7 +248,7 @@ def build(arch, model_dir=None, model=None, foot_pairs=None, set_current=True, t
         kin_error = f"the model does not meet the kinematics outputs' assumptions ({e!r})"
     stem = path.with_suffix("")
     np.save(stem.with_suffix(".npy"), consts)
-    meta = dict(artifact_version=ARTIFACT_VERSION, engine=E.name, adj_stage=jax_ffi.adj_stage(E),
+    meta = dict(artifact_version=ARTIFACT_VERSION, engine=E.name, adj_stage=jax_ffi.adj_stage(E, m),
                 com_layout=jax_ffi.com_layout(m, terrain, params), com_body=com, library=path.name, consts=stem.with_suffix(".npy").name, key=key,
                 arch=arch, version=nablaengine.__version__, sources_sha256=sources_sha256(),
                 terrain=terrain.key() if terrain is not None else None,
@@ -258,8 +261,9 @@ def build(arch, model_dir=None, model=None, foot_pairs=None, set_current=True, t
                 motor_limits=motor.key(m) if motor is not None else None,
                 actuator=act.key(m) if act is not None else None, **jax_ffi._act_info(m, bam),
                 clamp_implicit=(list(E.step.clamp_implicit()) if hasattr(E.step, "clamp_implicit") else None),
-                tree_chol=None if E.forest else g1_step.tree_chol_stages(m),
+                tree_chol=jax_ffi._tree_chol_info(E, m),
                 tree_chol_mode=os.environ.get("DK_TREE_CHOL") or "0",
+                forest_tree_chol_mode=os.environ.get("DK_FOREST_TREE_CHOL") or "0",
                 con_words=jax_ffi.con_words(m, contact_forces), contact_forces=jax_ffi.contact_info(m, cspec),
                 contact_surrogate=bool(contact_surrogate), contact_grad=bool(contact_grad), noslip_pairs=list(nsp) if nsp is not None else None,
                 capacity_diag=bool(capacity_diag), info_words=6 if capacity_diag else 4,
@@ -270,9 +274,12 @@ def build(arch, model_dir=None, model=None, foot_pairs=None, set_current=True, t
                 variants=[list(v) for v in VARIANTS], kinematics_error=kin_error, timestep=float(m.opt.timestep),
                 foot_pairs=[int(p) for p in fp], arch_flags=plan["arch_flags"],
                 forward_defines=plan["forward_defines"], built=built,
+                forward="fused" if "-DDK_SPLIT=0" in plan["forward_defines"] else "split",
+                forest_fused_mode=(os.environ.get("DK_FOREST_FUSED") or "0").strip(),
                 default_model=model_dir is None and model is None)
     js = stem.with_suffix(".json")
     js.write_text(json.dumps(meta, indent=1) + "\n")
+    _BUILT[str(js)] = (m, params)
     if set_current:
         (cache_dir() / f"torch_{arch}_current.json").write_text(json.dumps({"artifact": js.name}) + "\n")
     return js
@@ -298,8 +305,19 @@ def _stale(js, arch):
         return "its library or constants file is missing"
     if meta.get("default_model") and meta["sources_sha256"] != sources_sha256():
         return "built from other package sources (the package changed since): rebuild it"
+    want = "g1" if (os.environ.get("DK_ENGINE") or "").strip().lower() in ("tree", "g1") else "forest"
+    if meta.get("default_model") and meta.get("engine", want) != want:
+        return f"built for the {meta['engine']} engine, $DK_ENGINE selects the {want} engine"
     if meta.get("tree_chol_mode", "0") != (os.environ.get("DK_TREE_CHOL") or "0"):
         return f"built with DK_TREE_CHOL={meta.get('tree_chol_mode', '0')}, the environment has another value"
+    fused = (os.environ.get("DK_FOREST_FUSED") or "0").strip()
+    if fused not in ("0", "1"):
+        raise _err(f"$DK_FOREST_FUSED={fused!r}: 0 or 1")
+    if meta.get("forest_fused_mode", "0") != fused:
+        return f"built with DK_FOREST_FUSED={meta.get('forest_fused_mode', '0')}, the environment has another value"
+    if meta.get("forest_tree_chol_mode", "0") != (os.environ.get("DK_FOREST_TREE_CHOL") or "0"):
+        return (f"built with DK_FOREST_TREE_CHOL={meta.get('forest_tree_chol_mode', '0')}, the environment has another "
+                "value")
     return None
 
 
@@ -393,7 +411,8 @@ def _load(torch, dev, artifact, model_dir, model, foot_pairs, terrain=None, com_
     info.setdefault("capacity_diag", False)
     info.setdefault("info_words", 4)
     fns = _bind(lib, info)
-    _STATE.update(lib=lib, info=info, fns=fns, consts=consts, off_flags=int(meta["off_flags"]))
+    m, params = _BUILT.get(str(js), (None, None))
+    _STATE.update(lib=lib, info=info, fns=fns, consts=consts, off_flags=int(meta["off_flags"]), m=m, params=params)
     import atexit
     atexit.register(_exit_report)
     _custom_ops()
@@ -561,6 +580,9 @@ def _upload(dev):
         c = _STATE["consts"]
         for unit, f in _STATE["fns"]["upload"]:
             rc = f(c.ctypes.data, st.cuda_stream)
+            if rc == UPLOAD_ERR_FUSED_SMEM:
+                raise _err(f"DK_FOREST_FUSED=1: the fused forward's struct Sim exceeds the shared memory per block of "
+                           f"cuda:{dev}; unset DK_FOREST_FUSED (the split forward)", RuntimeError)
             if rc:
                 raise _err(f"constant upload of {unit} on cuda:{dev} failed ({rc})", RuntimeError)
         st.synchronize()
@@ -641,6 +663,45 @@ def _com_words():
     return int(_STATE["info"].get("com_words", 3)) if _STATE else 3
 
 
+def _kin_lib():
+    e = _STATE["info"].get("kinematics_error")
+    if e:
+        raise _err(e, ValueError)
+
+
+def _forest_kin(x):
+    if not _STATE:
+        init(x.device if getattr(x, "is_cuda", False) else None)
+    info = _STATE["info"]
+    if info.get("engine") != "forest" or not info.get("kinematics_error"):
+        return None
+    if "dq" in _STATE:
+        return _STATE["dq"]
+    if "fixtures" in (info.get("com_layout") or {}):
+        raise _err("the kinematics outputs of a model with per-world fixture placements are not available "
+                   f"({info['kinematics_error']})", ValueError)
+    if _STATE.get("m") is None:
+        raise _err(f"{info['kinematics_error']}; the general kinematics (nablaengine.dyn_query) need the model: load "
+                   "this library with init(model=..., ...) instead of a prebuilt artifact", ValueError)
+    from nablaengine import dyn_query
+    dq = dyn_query.torch_init(model=_STATE["m"], foot_pairs=info["foot_pairs"], com_body=info["com_body"],
+                              params=_STATE["params"], com_layout=info["com_layout"])
+    if int(dq["com_words"]) != _com_words():
+        raise _err(f"the general kinematics take com rows of {dq['com_words']} floats, the step {_com_words()}",
+                   RuntimeError)
+    _STATE["dq"] = dyn_query
+    return dyn_query
+
+
+def _check_kin_inputs(qpos, qvel, com):
+    dev = _ready(qpos)
+    nq, nv, _, _, _ = _sizes()
+    B = qpos.shape[0]
+    for name, x, shape in (("qpos", qpos, (B, nq)), ("qvel", qvel, (B, nv)), ("com", com, (B, _com_words()))):
+        _check(name, x, shape, dev)
+    return dev
+
+
 _LAST_CON = {}
 
 
@@ -683,6 +744,8 @@ def tape_bytes(nworld, substeps=SUBSTEPS, steps=1):
 def _forward_impl(qpos, qvel, warm, ctrl, friction, com, iterations, substeps, tape, kinematics, act=None):
     import torch
     dev = _ready(qpos)
+    if kinematics:
+        _kin_lib()
     nq, nv, nu, nb, rec = _sizes()
     B = qpos.shape[0]
     for name, x, shape in (("qpos", qpos, (B, nq)), ("qvel", qvel, (B, nv)), ("warm", warm, (B, nv)),
@@ -736,6 +799,8 @@ def _backward_impl(tape, friction, com, g_qpos, g_qvel, ctrl, kin_state, kin_cot
                    clamp_soft, act=None, g_act=None, cone_mu=0.0, impulse_clip=0.0, g_contacts=None):
     import torch
     dev = _ready(tape)
+    if kin_state:
+        _kin_lib()
     nq, nv, nu, nb, rec = _sizes()
     B = tape.shape[0]
     for name, x, shape in (("tape", tape, (B, substeps * rec)), ("friction", friction, (B,)), ("com", com, (B, _com_words())),
@@ -808,6 +873,7 @@ def _backward_impl(tape, friction, com, g_qpos, g_qvel, ctrl, kin_state, kin_cot
 def _kinematics_impl(qpos, qvel, com):
     import torch
     dev = _ready(qpos)
+    _kin_lib()
     nq, nv, _, _, _ = _sizes()
     B = qpos.shape[0]
     for name, x, shape in (("qpos", qpos, (B, nq)), ("qvel", qvel, (B, nv)), ("com", com, (B, _com_words()))):
@@ -823,6 +889,7 @@ def _kinematics_impl(qpos, qvel, com):
 def _kinematics_backward_impl(qpos, qvel, com, g_qpos_n, g_xpos, g_xquat, g_cvel, g_subtree_com):
     import torch
     dev = _ready(qpos)
+    _kin_lib()
     nq, nv, _, nb, _ = _sizes()
     B = qpos.shape[0]
     for name, x, shape in (("qpos", qpos, (B, nq)), ("qvel", qvel, (B, nv)), ("com", com, (B, _com_words())),
@@ -1165,8 +1232,15 @@ def step(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, subste
     last_contacts() reads, so eager mode only, not inside a captured CUDA graph). act: the BAM servo model's state
     (B, info["act_words"]) in a BAM build (required there, refused elsewhere): (qpos', qvel', warm', act'[,
     contacts]), differentiable in act too (clamp_kv 0 or 1, the same there; no kinematics outputs; docs/actuators.md).
-    cone_mu, impulse_clip: the backward's contact-gradient surrogates (as jax_ffi.step; a contact_surrogate build)."""
+    cone_mu, impulse_clip: the backward's contact-gradient surrogates (as jax_ffi.step; a contact_surrogate build).
+    On a forest model the library's kinematics kernels do not cover (info["kinematics_error"]), kinematics=True
+    composes the step with nablaengine.dyn_query's kinematics of its output state (as jax_ffi.step)."""
     import torch
+    if kinematics and act is None and _forest_kin(qpos) is not None and not _STATE["info"].get("act_words"):
+        r = step(qpos, qvel, warm, ctrl, friction, com, iterations=iterations, substeps=substeps, clamp_kv=clamp_kv,
+                 normal=normal, clamp_soft=clamp_soft, grad_decay=grad_decay, contacts=contacts, cone_mu=cone_mu,
+                 impulse_clip=impulse_clip)
+        return tuple(r) + tuple(_general_kin(r[0], r[1], com))
     if act is not None or (_STATE and _STATE["info"].get("act_words")):
         args = (qpos, qvel, warm, ctrl, friction, com, act)
         if torch.is_grad_enabled() and any(isinstance(x, torch.Tensor) and x.requires_grad for x in args):
@@ -1217,15 +1291,32 @@ def step(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, subste
 def kinematics(qpos, qvel, com):
     """Differentiable kinematics outputs of states (qpos, qvel, com): (qpos_n, xpos, xquat, cvel, subtree_com), as
     jax_ffi.kinematics (gradients for qpos and qvel, none for com); kinematics(q', v', com) of a step's output is
-    bitwise step(..., kinematics=True)'s."""
+    bitwise step(..., kinematics=True)'s. On a forest model the library's kinematics kernels do not cover
+    (info["kinematics_error"]: several trees, free bodies other than body 1, slides) it runs nablaengine.dyn_query's
+    general kinematics (torch_kinematics, with autograd), as jax_ffi.kinematics does."""
+    if _forest_kin(qpos) is not None:
+        return _general_kin(qpos, qvel, com)
     return _fn("kin", _make_kin_fn).apply(qpos, qvel, com)
+
+
+def _general_kin(qpos, qvel, com):
+    _check_kin_inputs(qpos, qvel, com)
+    with _on(qpos.device.index):
+        return tuple(_STATE["dq"].torch_kinematics(qpos, qvel, com))
 
 
 def forward(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, substeps=SUBSTEPS, tape=False,
             kinematics=False, contacts=False, act=None):
     """One control step without autograd: (qpos', qvel', warm', info (B, info["info_words"]) int32[, contacts][, tape][, the
     kinematics outputs]), as jax_ffi.forward (contacts=True: as step's). act: a BAM build's state (B,
-    info["act_words"]): (qpos', qvel', warm', act', info[, contacts][, tape]), as jax_ffi.forward."""
+    info["act_words"]): (qpos', qvel', warm', act', info[, contacts][, tape]), as jax_ffi.forward. kinematics=True on a
+    model the library's kinematics kernels do not cover: dyn_query's kinematics of the output state (as step)."""
+    if kinematics and act is None and _forest_kin(qpos) is not None:
+        import torch
+        r = forward(qpos, qvel, warm, ctrl, friction, com, iterations=iterations, substeps=substeps, tape=tape,
+                    contacts=contacts)
+        with torch.no_grad():
+            return tuple(r) + _general_kin(r[0], r[1], com)
     if act is not None:
         r = _ops()["forward"](qpos, qvel, warm, ctrl, friction, com, int(iterations), int(substeps), bool(tape),
                               bool(kinematics), act)
@@ -1243,7 +1334,19 @@ def backward(tape, friction, com, g_qpos, g_qvel, *, substeps=SUBSTEPS, clamp_kv
     jax_ffi.backward (kinematics: None or (qpos', qvel', g_qpos_n, g_xpos, g_xquat, g_cvel, g_subtree_com)). A BAM
     build: act (the step's input state) and g_act (the cotangent of act'; None: zeros) -> (g_qpos, g_qvel, g_ctrl,
     g_act, info), as jax_ffi.backward. cone_mu, impulse_clip: the contact-gradient surrogates (as jax_ffi.backward).
-    g_contacts: the contact output's cotangent (a contact_grad build; as jax_ffi.backward)."""
+    g_contacts: the contact output's cotangent (a contact_grad build; as jax_ffi.backward). kinematics on a model the
+    library's kinematics kernels do not cover: their cotangents are pulled back by dyn_query's kinematics VJP and added
+    to g_qpos, g_qvel before the adjoint (as jax_ffi.backward)."""
+    if kinematics is not None and act is None and _forest_kin(tape) is not None:
+        kin = tuple(kinematics)
+        if len(kin) != 7:
+            raise _err("kinematics = (qpos', qvel', g_qpos_n, g_xpos, g_xquat, g_cvel, g_subtree_com)", ValueError)
+        _check_kin_inputs(kin[0], kin[1], com)
+        with _on(tape.device.index):
+            gq, gv = _STATE["dq"].torch_kinematics_backward(kin[0], kin[1], com, *kin[2:])
+        return backward(tape, friction, com, g_qpos + gq, g_qvel + gv, substeps=substeps, clamp_kv=clamp_kv,
+                        normal=normal, ctrl=ctrl, clamp_soft=clamp_soft, cone_mu=cone_mu, impulse_clip=impulse_clip,
+                        g_contacts=g_contacts)
     if _STATE and _STATE["info"].get("act_words"):
         if int(clamp_kv) == 2 or kinematics is not None:
             raise _err("the BAM servo model's adjoint: clamp_kv 0 or 1 (the same there: its servo force has no kv), "

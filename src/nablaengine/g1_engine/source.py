@@ -843,6 +843,7 @@ TREE_TABLES = ("zero", "pa_off", "pa", "pd_off", "pd", "pb_off", "pb_tgt", "pb_c
 TREE_CHOL_DEVICE = r"""#define TC_FMS(a, b, c) __fmaf_rn(-(a), (b), (c))
 // R (packed lower triangle) from A (A may be L: copy 0): leaves first, the dofs of a step in parallel
 __device__ __noinline__ void chol_tree_factor(const float* A, float* L, int copy, int lane) {
+  __syncwarp();
   if (copy)
     for (int e = lane; e < NTRI; e += 32) L[e] = A[e];
   __syncwarp();
@@ -870,6 +871,7 @@ __device__ __noinline__ void chol_tree_factor(const float* A, float* L, int copy
 }
 // b := (R' R)^-1 b in place (b: shared NV vector)
 __device__ __noinline__ void chol_tree_solve(const float* L, float* b, int lane) {
+  __syncwarp();
   for (int st = 0; st < TC_STEPS; st++) {  // R' z = b, leaves first
     for (int q = tc_sa_off[st] + lane; q < (int)tc_sa_off[st + 1]; q += 32) {
       const int k = tc_sa[q];
@@ -920,8 +922,8 @@ __device__ void tri_mul_rtr(const float* L, const float* x, float* tmp, float* o
 def tree_chol_device(m):
     """The tree-sparse factorization's device code for model m: the schedule tables (tree_tables) as constants, then
     chol_tree_factor, chol_tree_solve and tri_mul_rtr (placed before CHOL_SOLVE's definition: step.tree_chol_hooks)."""
-    if tree_chol_emit() == "straight":
-        return tree_chol_device_straight(m)
+    if tree_chol_emit() != "tables":
+        return tree_chol_device_straight(m, recip=tree_chol_emit() == "recip")
     t = tree_tables(m)
     out = ("// tree-sparse Cholesky (DK_TREE_CHOL): A = R' R on the tree pattern, the\n"
            "// schedule from dof_parentid (source.tree_tables)\n"
@@ -932,13 +934,18 @@ def tree_chol_device(m):
     return out + TREE_CHOL_DEVICE
 
 
-def tree_chol_device_straight(m):
+def tree_chol_device_straight(m, recip=False):
     """chol_tree_factor and chol_tree_solve for model m as straight-line code (DK_TREE_CHOL_EMIT=straight, the
     default): lane c holds column c of the factor (and c + 32 for NV > 32) in registers, the pivots run one after the
     other in tree_tables' order (height, then index), each ancestor lane divides its own entry of the pivot row, the
     pivot row's entries go to the lanes by shuffles, and every index is a compile-time constant (no table reads, no shared-memory traffic inside the factorization). Only the tree
     pattern's entries are computed. Same operations in the same order as the table form (tree_chol_device's
-    TREE_CHOL_DEVICE), so the results are bitwise the same; tri_mul_rtr is shared."""
+    TREE_CHOL_DEVICE), so the results are bitwise the same; tri_mul_rtr is shared.
+    recip (DK_TREE_CHOL_EMIT=recip): reciprocals in place of the divisions, which are on the critical path (every pivot's
+    square root and division one after the other, and in the solve one division per pivot): the factor takes one
+    reciprocal square root per pivot (TC_RSQRT, refined by one Newton step) and multiplies, the solve computes the
+    reciprocals of the diagonal once, all lanes in parallel, and broadcasts y_k / R_kk as one product. Not bitwise the
+    divisions' results (rounding)."""
     nv, par = m.nv, [int(p) for p in m.dof_parentid]
     assert nv <= 64, "tree_chol_device_straight: two rows per lane"
     two = nv > 32
@@ -965,10 +972,13 @@ def tree_chol_device_straight(m):
 
     slots = (0, 1) if two else (0,)
     src = lambda k: k & 31
-    o = ["#define TC_FMS(a, b, c) __fmaf_rn(-(a), (b), (c))",
-         "// R (packed lower triangle) from A (A may be L: copy 0), straight-line (source.tree_chol_device_straight):",
+    o = ["#define TC_FMS(a, b, c) __fmaf_rn(-(a), (b), (c))"]
+    if recip:
+        o += ["#ifndef TC_RSQRT  // (a Metal prelude defines its own)", "#define TC_RSQRT(x) rsqrtf(x)", "#endif"]
+    o += ["// R (packed lower triangle) from A (A may be L: copy 0), straight-line (source.tree_chol_device_straight):",
          "// lane c holds column c (and c + 32) of the factor, a<slot>[r] = entry (r, c); rows above c unused",
          "__device__ __noinline__ void chol_tree_factor(const float* A, float* L, int copy, int lane) {",
+         "  __syncwarp();",
          "  (void)copy;",
          "  const unsigned bit = 1u << lane;"]
     for t in slots:
@@ -981,11 +991,17 @@ def tree_chol_device_straight(m):
     for k in order:
         a = anc[k]
         o.append(f"  {{  // pivot {k}")
-        o.append(f"    const float d = sqrtf(fmaxf(__shfl_sync(0xffffffffu, a{k >> 5}[{k}], {src(k)}), 1e-30f));")
+        if recip:
+            o.append(f"    const float x = fmaxf(__shfl_sync(0xffffffffu, a{k >> 5}[{k}], {src(k)}), 1e-30f);")
+            o.append("    float inv = TC_RSQRT(x);")
+            o.append("    inv = inv * (1.5f - 0.5f * x * inv * inv);")
+            o.append("    const float d = x * inv;")
+        else:
+            o.append(f"    const float d = sqrtf(fmaxf(__shfl_sync(0xffffffffu, a{k >> 5}[{k}], {src(k)}), 1e-30f));")
         for t in slots:
             mk = mask(a, t)
             if mk:
-                o.append(f"    if (0x{mk:08x}u & bit) a{t}[{k}] = a{t}[{k}] / d;")
+                o.append(f"    if (0x{mk:08x}u & bit) a{t}[{k}] = a{t}[{k}] " + ("* inv;" if recip else "/ d;"))
         for i in a:
             o.append(f"    const float c{i} = __shfl_sync(0xffffffffu, a{i >> 5}[{k}], {src(i)});")
         for t in slots:
@@ -1007,12 +1023,17 @@ def tree_chol_device_straight(m):
     o.append("}")
     o.append("// b := (R' R)^-1 b in place (b: shared NV vector), straight-line")
     o.append("__device__ __noinline__ void chol_tree_solve(const float* L, float* b, int lane) {")
+    o.append("  __syncwarp();")
     o.append("  const unsigned bit = 1u << lane;")
     for t in slots:
         o.append(f"  float y{t} = lane + {32 * t} < NV ? b[lane + {32 * t}] : 0.f;")
+        if recip:
+            o.append(f"  const float iv{t} = lane + {32 * t} < NV ? 1.f / L[TRI(lane + {32 * t}, lane + {32 * t})] : 0.f;")
     yreg = lambda k: f"y{k >> 5}"
+    piv = lambda k: (f"__shfl_sync(0xffffffffu, {yreg(k)} * iv{k >> 5}, {src(k)})" if recip
+                     else f"__shfl_sync(0xffffffffu, {yreg(k)}, {src(k)}) / L[{tri(k, k)}]")
     for k in order:
-        o.append(f"  {{ const float z = __shfl_sync(0xffffffffu, {yreg(k)}, {src(k)}) / L[{tri(k, k)}];")
+        o.append(f"  {{ const float z = {piv(k)};")
         o.append(f"    if (lane == {src(k)}) {yreg(k)} = z;")
         for t in slots:
             mk = mask(anc[k], t)
@@ -1021,7 +1042,7 @@ def tree_chol_device_straight(m):
         o.append("  }")
     for dd in range(max(depth) + 1):
         for i in [i for i in range(nv) if depth[i] == dd]:
-            o.append(f"  {{ const float x = __shfl_sync(0xffffffffu, {yreg(i)}, {src(i)}) / L[{tri(i, i)}];")
+            o.append(f"  {{ const float x = {piv(i)};")
             o.append(f"    if (lane == {src(i)}) {yreg(i)} = x;")
             for t in slots:
                 mk = mask(desc[i], t)
@@ -1040,11 +1061,12 @@ def tree_chol_device_straight(m):
 
 
 def tree_chol_emit():
-    """$DK_TREE_CHOL_EMIT at source generation: straight (default; tree_chol_device_straight) or tables (the
-    table-interpreted form, tree_chol_device's TREE_CHOL_DEVICE). Bitwise the same results; only with DK_TREE_CHOL."""
+    """$DK_TREE_CHOL_EMIT at source generation: straight (default; tree_chol_device_straight), tables (the
+    table-interpreted form, tree_chol_device's TREE_CHOL_DEVICE; bitwise straight's results) or recip (straight with
+    reciprocals in place of the divisions: rounding changes). Only with DK_TREE_CHOL."""
     raw = os.environ.get("DK_TREE_CHOL_EMIT", "") or "straight"
-    if raw not in ("straight", "tables"):
-        raise ValueError(f"DK_TREE_CHOL_EMIT={raw!r}: straight or tables")
+    if raw not in ("straight", "tables", "recip"):
+        raise ValueError(f"DK_TREE_CHOL_EMIT={raw!r}: straight, tables or recip")
     return raw
 
 

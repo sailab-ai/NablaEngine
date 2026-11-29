@@ -42,10 +42,10 @@ class Engine:
             self.cv = lambda x: jnp.asarray(np.ascontiguousarray(x, np.float32))
         else:
             import torch
-            from nablaengine import torch_ffi
+            from nablaengine import _backend, torch_ffi
             self.info = torch_ffi.init(model=m, foot_pairs=fp, com_body=com, actuator=b)
             self.mod, self.torch = torch_ffi, torch
-            self.cv = lambda x: torch.as_tensor(np.ascontiguousarray(x, np.float32), device="cuda")
+            self.cv = lambda x: torch.as_tensor(np.ascontiguousarray(x, np.float32), device=_backend.torch_device())
 
     @staticmethod
     def np(x):

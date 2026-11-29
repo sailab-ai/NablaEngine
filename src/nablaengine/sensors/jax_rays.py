@@ -54,7 +54,7 @@ def setup(terrain=None, cell=1.0, floor_z=None, robot=None, nbody=0, exclude_bod
             jax.ffi.register_ffi_target("dk_optix_rays", jax.ffi.pycapsule(xlib.DkOptixRays), platform="CUDA")
             _STATE["optix_target"] = True
         ptx_code = Path(ptx).read_bytes()
-    for d in devices or [d for d in jax.devices() if d.platform == "gpu"]:
+    for d in devices or [d for d in jax.local_devices() if d.platform == "gpu"]:
         put = lambda x, dt: jax.device_put(jnp.asarray(np.ascontiguousarray(x).reshape(-1) if np.size(x) else
                                                        np.zeros(1), dt), d)
         s = _Scene()

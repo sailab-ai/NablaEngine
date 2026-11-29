@@ -36,9 +36,10 @@ traced call. One library per process.
   engine has no default for other models).
 - The other arguments are build options described in the sections below (`terrain`: `docs/terrain.md`).
 
-The returned dict holds the library path and cache key, `arch`, `arch_flags`, `engine`, `com_body`, `com_layout`
-(`{name: (offset, width)}` of the `com` row), `com_words`, `con_words` (words per contact), `maxcon`, `nefc` and
-`built`. Log it with your results.
+The returned dict holds the library path and cache key, `arch`, `arch_flags`, `engine`, `forward` (`"split"`, or
+`"fused"` with `DK_FOREST_FUSED=1`), `adj_stage`, `com_body`, `com_layout` (`{name: (offset, width)}` of the `com`
+row), `com_words`, `con_words` (words per contact), `maxcon`, `nefc`, `kinematics_error` (why the library's kinematics
+kernels do not cover the model, else empty) and `built`. Log it with your results.
 
 ## Shapes
 
@@ -109,6 +110,15 @@ dofs at their force limit and near-singular self contacts. Measured: on a robot 
 (MuJoCo Playground's H1), median error against finite differences is 1-4% in the default mode and about 1e-6 in exact
 mode.
 
+The backward differentiates each substep's constraint solve by the implicit function theorem at the solver's last
+iterate (its zones and acceleration); it does not differentiate through the iterations. A substep that stops at
+`iterations` before the tolerance (`nonconv_records` in the diagnostics) is differentiated at a point that is not the
+solution. Measured on MuJoCo Playground's LeapCubeReorient scene (box-box contacts, 5 substeps of 10 ms, 6976 states
+with hand-cube contact, V100): 34% of the substeps stop at 5 iterations (the scene's setting), 0.6% at 10, none at 30.
+Against float64 MuJoCo C linearized along the engine's trajectory (box-box through MuJoCo C's `mjc_Convex`, the
+collision MuJoCo Warp uses), the VJP of one control step has a median / p90 relative error of 2.0e-6 / 1.3e-2 at 5
+iterations and 5.3e-7 / 2.3e-5 at 10; over 16 control steps 8.8e-3 / 0.86 and 7.4e-5 / 7.8e-3.
+
 ### `scale_grad`
 
 ```python
@@ -161,6 +171,9 @@ MJX's `kinematics` + `com_pos` + `com_vel`, with VJP: `qpos_n` (B, nq) with norm
 `kinematics()` is for other states and gives the same bits on a step's output. `kinematics_forward` /
 `kinematics_backward` are the versions without `custom_vjp`. On forest models the step library's kernels do not cover
 (several trees, slides, free bodies other than body 1) these calls go through `dyn_query.kinematics` automatically.
+`torch_ffi.kinematics` and `torch_ffi.step` / `forward` / `backward` with kinematics do the same; the library then has
+to be loaded with `torch_ffi.init(model=...)`, not from a prebuilt artifact alone. A call that would run the library's
+kinematics kernels on a model they do not cover raises `ValueError` naming `info["kinematics_error"]`.
 
 ## Contact forces
 
@@ -295,6 +308,8 @@ Domain randomization and system identification beyond `friction` and `com`. Choo
 | `body_inertial` | 7 per body | forest only: mass, principal moments, COM offset of each `inertial_bodies` body |
 | `sole_thickness` | 1 | forest only: added thickness of the sole geoms |
 | `foot_offset` | 4 | forest only: support offset under each foot (experimental) |
+| `actuator_kp` | nu | forest only: position gain of each actuator (`PhysicsParams(..., nu=m.nu)`) |
+| `actuator_kv` | nu | forest only: velocity gain of each actuator (`PhysicsParams(..., nu=m.nu)`) |
 
 ```python
 phys = jax_ffi.EnginePhysics(mjm, nworld, foot_pairs, torso_id,
@@ -328,6 +343,26 @@ Notes per field:
 - **`sole_thickness`**: `PhysicsParams(..., sole_geoms=(...), sole_normal=(0, 0, -1))` (default geoms: the moving geoms
   of `foot_pairs`). Moves each sole geom by t along its normal; negative values thin the sole. Not with terrain or the
   collision mid-phase.
+- **`actuator_kp`, `actuator_kv`**: each position servo's kp and kv per world (PD-gain randomization, servo
+  identification), as MuJoCo with `gainprm[0] = kp`, `biasprm[1] = -kp`, `biasprm[2] = -kv`: f = kp (u - q) - kv qdot,
+  then the actuator's forcerange and the joint's actfrcrange. Under implicitfast kv is also in the matrix, as the
+  model's kv. One value per actuator, so the build needs the count:
+
+  ```python
+  P = PhysicsParams(("actuator_kp", "actuator_kv"), nu=m.nu)
+  info = jax_ffi.init(model=m, foot_pairs=fp, params=P)
+  d = P.defaults(m, fp)                                   # the model's kp and kv
+  kp = d["actuator_kp"] * rng.uniform(0.75, 1.5, (B, m.nu))
+  com = np.concatenate([com_offset, P.pack(m.nv, actuator_kp=kp, actuator_kv=d["actuator_kv"])], 1)
+  ```
+
+  Every actuator must be a position servo on a hinge or slide (MJCF `<position>`, gear 1); other actuators, the BAM
+  servo model, torque-speed limits, noslip and the elliptic cone raise `ValueError`. Gradients are exact with
+  `clamp_kv=1`; a clamped actuator's kp gets no gradient. With every world at the model's values `actuator_kv` alone
+  is bitwise the build without `params`; with `actuator_kp` some models differ by rounding (G1: qvel 1.2e-7 relative
+  median after one substep). Measured against float64 MuJoCo C (`scripts/forest/actuator_gains_check.py`, most worlds
+  with a saturated actuator), median relative error: forward 5.4e-7 (G1) and 4.2e-7 (a hand with 21 servos at their
+  forcerange and a free cube); kp / kv gradients 1.8e-6 / 2.7e-6 (G1) and 5.8e-7 / 7.2e-7 (hand).
 - **`invweight0="per_world"`** (on `PhysicsParams`, default `"model"`): recomputes each world's constraint inverse
   weights from its own mass matrix at `qpos0`, as `mj_setConst`, including its gradient. A parameter build then matches
   per-model builds of each world's values bitwise. Not with equality constraints, limited tendons, frictionloss,
@@ -460,12 +495,13 @@ qpos_n, xpos, xquat, cvel, subtree_com = dyn_query.kinematics(qpos, qvel, com)
 | `jacp`, `jacr` | `mj_jac(point, body)` |
 | `kinematics` | `jax_ffi.kinematics`'s outputs, for any forest model (several trees, slides, free bodies) |
 
-`com` is the step's com row; `dof_armature`, `torso_mass`, `torso_inertia` and `gravity` change `M` / `bias`, other
-fields do not (`xfrc` is an applied force: use `jacp' f + jacr' t`). For a terrain build with object slots pass
+`com` is the step's com row; `dof_armature`, `torso_mass`, `torso_inertia`, `body_inertial` and `gravity` change
+`M` / `bias` (the mass fields also `subtree_com` and `cvel` of `kinematics`), other fields do not (`xfrc` is an
+applied force: use `jacp' f + jacr' t`). For a terrain build with object slots pass
 `init(com_layout=step_info["com_layout"])`. Gradients: `jacobian()` and `kinematics()` have analytic VJPs;
 `dynamics()` is forward only. Separate library from the step's (no `jax_ffi.init` needed); one per process; no
-per-world fixture placements; refuses `body_inertial`. Measured against float64 MuJoCo: `M` <= 1.6e-7, `bias` <=
-6.3e-7 (worst world, relative).
+per-world fixture placements. Measured against float64 MuJoCo: `M` <= 1.6e-7, `bias` <= 6.3e-7 (worst world,
+relative).
 
 ## Distance queries (forest engine; experimental)
 

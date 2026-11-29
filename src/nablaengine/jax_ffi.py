@@ -43,6 +43,16 @@ MAX_DEVICES = 64
 UPLOAD_ERR_SMEM = -1
 FOREST_FWD_ATTR = ("  if (cudaFuncSetAttribute(k_substep, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)sizeof(Sim)) != "
                    "cudaSuccess)\n    (void)cudaGetLastError();  // (the fused forward unavailable: the split one only)")
+UPLOAD_ERR_FUSED_SMEM = -2
+FUSED_FWD_ATTR = ("  if (cudaFuncSetAttribute(k_substep, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)sizeof(Sim)) != "
+                  "cudaSuccess) {\n    (void)cudaGetLastError();\n    return @UPLOAD_ERR_FUSED_SMEM@;  // (DK_FOREST_FUSED: "
+                  "struct Sim above the device's shared memory per block)\n  }")
+FUSED_READY = ("    if (rc == UPLOAD_ERR_SMEM)\n",
+               "    if (rc == UPLOAD_ERR_FUSED_SMEM)  // (DK_FOREST_FUSED)\n"
+               "      return ffi::Error::Internal(\"nablaengine.jax_ffi: DK_FOREST_FUSED=1: the fused forward's struct Sim \"\n"
+               "                                  \"(init()'s info['sizeof_sim'] bytes) exceeds this GPU's shared memory per \"\n"
+               "                                  \"block; unset DK_FOREST_FUSED (the split forward)\");\n"
+               "    if (rc == UPLOAD_ERR_SMEM)\n")
 TAPE_NAME, OUT_NAME = "dk_tape", "dk_out"
 KIN_NAME = "dk_kin"
 REMAT_NAMES = (TAPE_NAME, OUT_NAME, KIN_NAME)
@@ -754,6 +764,13 @@ def _tag(v):
     return f"dk_kv{v[0]}_n{v[1]}"
 
 
+def _tree_chol_info(E, m):
+    if E.forest:
+        from nablaengine._optional import FOREST, load
+        return load("nablaengine.forest_engine", FOREST, "tree_chol").stages(m)
+    return E.step.tree_chol_stages(m)
+
+
 def adj_stage_default(E):
     """The engine E's (engines.modules) default DK_ADJ_STAGE: its adjoint text's #define."""
     import inspect
@@ -761,10 +778,19 @@ def adj_stage_default(E):
     return int(hit.group(1))
 
 
-def adj_stage(E):
+def adj_stage(E, m=None):
     """The adjoint stage a build of engine E gets (info["adj_stage"]): $DK_ADJ_STAGE, else the engine's default
-    (adj_stage_default; docs/configuration.md)."""
-    v = os.environ.get("DK_ADJ_STAGE")
+    (adj_stage_default; docs/configuration.md). auto: on the forest engine 2 where model m has no contact pair between
+    two moving bodies (this part then differentiates every contact: bitwise the tree factor's gradients), else 3; the G1
+    engine's default."""
+    v = (os.environ.get("DK_ADJ_STAGE") or "").strip()
+    if v == "auto":
+        if E.forest and m is not None:
+            from nablaengine._optional import FOREST, load
+            return load("nablaengine.forest_engine", FOREST, "adjoint").auto_stage(m)
+        return adj_stage_default(E)
+    if v and v not in ("1", "2", "3"):
+        raise ValueError(f"DK_ADJ_STAGE={v!r}: 1, 2, 3 or auto")
     return int(v) if v else adj_stage_default(E)
 
 
@@ -882,6 +908,38 @@ def latency_mode():
     return v == "1"
 
 
+FUSED_VAR = "DK_FOREST_FUSED"
+
+
+def fused_mode():
+    """$DK_FOREST_FUSED: "1" builds the forest engine's FFI forward as the fused kernel k_substep (one launch per
+    control step, all substeps with the world's state in shared memory, struct Sim; forest_engine.host DK_SPLIT=0) in
+    place of the split forward (k_pre / k_post per substep, dk_forward_split), for small batches; "0" or unset the
+    split forward. Not bitwise the split forward's results (float32 rounding). Part of the build (the forward unit's -D
+    options), so it keys the library cache; fused_check() lists what it refuses."""
+    v = (os.environ.get(FUSED_VAR) or "0").strip()
+    if v not in ("0", "1"):
+        raise ValueError(f"${FUSED_VAR}={v!r}: 0 or 1")
+    return v == "1"
+
+
+def fused_check(E, m, noslip_pairs=None):
+    """ValueError where $DK_FOREST_FUSED=1 cannot build model m (engine modules E): the tree engine, the latency mode,
+    noslip (k_substep does not run the pass), more than 64 dofs (forest_engine.nv128 edits only the split kernels)."""
+    what = f"${FUSED_VAR}=1 (the fused forward)"
+    if not E.forest:
+        raise ValueError(f"{what}: the forest engine only (this model goes to the tree engine; route it with "
+                         "nablaengine.engines.prefer_forest or DK_ENGINE=forest, or unset it)")
+    if latency_mode():
+        raise ValueError(f"{what}: not with ${LATENCY_VAR}=1 (the split forward's latency mode); set one of them")
+    if int(m.opt.noslip_iterations) > 0 or noslip_pairs is not None:
+        raise ValueError(f"{what}: not with noslip (opt.noslip_iterations > 0: the fused forward does not run the "
+                         "noslip pass); unset it")
+    if m.nv > 64:
+        raise ValueError(f"{what}: at most 64 dofs (this model has {m.nv}; forest_engine.nv128 builds the split "
+                         "forward only); unset it")
+
+
 def capacity(m, terrain=None, max_contacts=None, max_rows=None):
     """A build's capacities per world: (max_contacts, max_rows) as the engine generators take them (None: their
     defaults; a terrain build's TerrainConfig.maxcon when max_contacts is None) and the resulting (contacts, rows).
@@ -950,6 +1008,7 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
         from nablaengine._optional import FOREST, load
         world_params = load("nablaengine.forest_engine", FOREST, "world_params")
         world_params.check(m, params, foot_pairs, com_body)
+        load("nablaengine.forest_engine", FOREST, "actuator_gains").check_build(params, motor, bam)
         body_params = load("nablaengine.forest_engine", FOREST, "body_params")
         body_params.check(m, params, foot_pairs, com_body, terrain, surrogate)
         params = body_params.resolve(m, params, foot_pairs)
@@ -965,14 +1024,17 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
             params = object_size.resolve(m, params, com_body)
             m = object_size.bound_model(m, params)
     elif ({"object_size", "gravity", "xfrc", "body_inertial", "sole_thickness", "foot_offset", "dof_frictionloss",
-           "frictionloss_solref", "frictionloss_solimp"} & set(params.fields)
+           "frictionloss_solref", "frictionloss_solimp", "actuator_kp", "actuator_kv"} & set(params.fields)
           or getattr(params, "invweight0", "model") != "model"):
         bad = [f for f in params.fields if f in ("object_size", "gravity", "xfrc", "body_inertial", "sole_thickness",
                                                  "foot_offset", "dof_frictionloss", "frictionloss_solref",
-                                                 "frictionloss_solimp")]
+                                                 "frictionloss_solimp", "actuator_kp", "actuator_kv")]
         bad += [f"invweight0={params.invweight0!r}"] if params.invweight0 != "model" else []
         raise ValueError(f"PhysicsParams {bad}: the forest engine only (this model goes to the G1 engine; route it "
                          "with nablaengine.engines.prefer_forest)")
+    fused = fused_mode()
+    if fused:
+        fused_check(E, m, noslip_pairs)
     adjoint, host, model_hooks, g1_kin, g1_step, g1_tape = E.adjoint, E.host, E.model_hooks, E.kinematics, E.step, E.tape
     ter = None
     cspec = contact_spec(m, contact_forces, terrain=terrain)
@@ -1091,11 +1153,12 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
 
     def unit(v, fwd, pfx):
         src = (VARIANT_UNIT.replace("@FWD_SHIM@", FWD_SHIM if fwd else "")
-               .replace("@FWD_ATTR@", (FOREST_FWD_ATTR if E.forest else
+               .replace("@FWD_ATTR@", (FUSED_FWD_ATTR if fused else FOREST_FWD_ATTR if E.forest else
                                        "  cudaFuncSetAttribute(k_substep, cudaFuncAttributeMaxDynamicSharedMemorySize, "
                                        "(int)sizeof(Sim));") if fwd else "")
                .replace("@PFX@", pfx).replace("@MAX_DEVICES@", str(MAX_DEVICES))
                .replace("@UPLOAD_ERR_SMEM@", str(UPLOAD_ERR_SMEM)).replace("@LOAD_CONSTS@", load)
+               .replace("@UPLOAD_ERR_FUSED_SMEM@", str(UPLOAD_ERR_FUSED_SMEM))
                .replace("@ENGINE@", engine + (osz_host(world_params.apply(g1_step.object_hooks(
                                                   host_kernel, g1_step.OBJECT_HOST_HOOKS, ter,
                                                   **({"m": m} if E.forest else {})), m, params, "host", pw_off))
@@ -1118,8 +1181,8 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
                     f'  return (int)cudaGetLastError();\n}}\n')
         units[f"{pfx}.cu"] = src
         defines[f"{pfx}.cu"] = [f"-DDK_ADJ_CLAMP_KV={v[0]}", f"-DDK_ADJ_NORMAL={v[1]}"]
-        if os.environ.get("DK_ADJ_STAGE") and (E.forest or adj_stage(E) != adj_stage_default(E)):
-            defines[f"{pfx}.cu"].append(f"-DDK_ADJ_STAGE={int(os.environ['DK_ADJ_STAGE'])}")
+        if os.environ.get("DK_ADJ_STAGE") and (E.forest or adj_stage(E, m) != adj_stage_default(E)):
+            defines[f"{pfx}.cu"].append(f"-DDK_ADJ_STAGE={adj_stage(E, m)}")
 
     for v in VARIANTS:
         unit(v, v == FWD_VARIANT and not forward_unit, _tag(v))
@@ -1132,11 +1195,10 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
             units[u] = act_hooks.adj_unit(units[u])
     defines[f"{fp}.cu"] += cuda.unit_defines("forward", target, defines[f"{fp}.cu"],
                                              forest=E.forest)
+    if fused:
+        defines[f"{fp}.cu"] += ["-DDK_SPLIT=0"]
     if E.forest and latency_mode():
-        if E.step.has_defer(m):
-            raise ValueError(f"${LATENCY_VAR}=1: not for a model with deferred pairs (mesh pairs: forest_engine.step."
-                             "has_defer); unset it")
-        defines[f"{fp}.cu"] += ["-DDK_PRE2W=1"]
+        defines[f"{fp}.cu"] += ["-DDK_PRE2W=1"] + (["-DCV_DEFER=0"] if E.step.has_defer(m) else [])
         for u in units:
             units[u] = units[u].replace("k_adjoint<<<nw, 32,", "k_adjoint<<<nw, 64,").replace(
                 "cudaOccupancyMaxActiveBlocksPerMultiprocessor(&n, k_adjoint, 32,",
@@ -1159,7 +1221,7 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
     defs = [f"#define {k} {val}" for k, val in (
         ("NQ", m.nq), ("NV", m.nv), ("NU", m.nu), ("NB", m.nbody), ("MAXCON", mc),
         ("REC_WORDS", g1_tape.rec_words(m, mc, g1_tape.kind(ter), mr_in, **({"motor": True} if motor else {}))
-         + (_bam_tape_words(m) if bam is not None else 0)),
+         + (_bam_tape_words(m) if bam is not None else 0) + _gain_tape_words(m, params)),
         ("OFF_FLAGS", g1_tape.layout(m)["flags"][0]), ("TAPE_REFACT", f"{g1_tape.FLAG_REFACT}u"),
         ("TAPE_NONCONV", f"{g1_tape.FLAG_NONCONV}u"), ("TAPE_SINGULAR", f"{g1_tape.FLAG_SINGULAR}u"),
         ("ADJ_REPLAY_MISMATCH", adjoint.ADJ_REPLAY_MISMATCH), ("NONFINITE_QPOS", NONFINITE_QPOS),
@@ -1205,6 +1267,11 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
     decls.append(f"static const ForwardFn kForward = {fp}_forward;")
     decls.append(f"static long long (*const kWorkBytes)(int) = {fp}_work_bytes;")
     units["dk_ffi.cu"] = FFI_UNIT.replace("@DEFINES@", "\n".join(defs)).replace("@DECLS@", "\n".join(decls))
+    if fused:
+        assert units["dk_ffi.cu"].count(FUSED_READY[0]) == 1
+        units["dk_ffi.cu"] = units["dk_ffi.cu"].replace(
+            *FUSED_READY).replace("#define UPLOAD_ERR_SMEM ", f"#define UPLOAD_ERR_FUSED_SMEM {UPLOAD_ERR_FUSED_SMEM}\n"
+                                  "#define UPLOAD_ERR_SMEM ", 1)
     if act_hooks is not None:
         units["dk_ffi.cu"] = act_hooks.ffi(units["dk_ffi.cu"], act_n)
     if ter is not None:
@@ -1254,6 +1321,13 @@ def _act_info(m, bam):
     _bam = load("nablaengine.actuators", BAM, "bam")
     return dict(act_words=_bam.act_words(m.nv), act_layout=_bam.layout(m.nv),
                 bam=dict(key=bam.key(), **{k: v for k, v in _bam.servo(bam).items()}))
+
+
+def _gain_tape_words(m, params):
+    if not (params and "actuator_kp" in params.fields):
+        return 0
+    from nablaengine._optional import FOREST, load as _load
+    return _load("nablaengine.forest_engine", FOREST, "actuator_gains").tape_words(m, params)
 
 
 def _bam_tape_words(m):
@@ -1337,6 +1411,42 @@ def _arch():
     return _device_arch() or cuda.arch()
 
 
+BUILD_JOB_GB = 3.0
+
+
+def _host_mem_available_gb():
+    avail = None
+    try:
+        for line in open("/proc/meminfo"):
+            if line.startswith("MemAvailable:"):
+                avail = int(line.split()[1]) / 2**20
+                break
+    except OSError:
+        pass
+    for lim, use in (("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+                     ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes")):
+        try:
+            cap = (int(open(lim).read().strip()) - int(open(use).read().strip())) / 2**30
+        except (OSError, ValueError):
+            continue
+        if 0 < cap < 2**20:
+            avail = cap if avail is None else min(avail, cap)
+        break
+    return avail
+
+
+def build_jobs():
+    env = os.environ.get("DK_BUILD_JOBS")
+    if env:
+        return max(1, int(env))
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except AttributeError:
+        cpus = os.cpu_count() or 1
+    mem = _host_mem_available_gb()
+    return max(1, cpus if mem is None else min(cpus, int(mem // BUILD_JOB_GB)))
+
+
 def cache_dir():
     d = Path(os.environ.get("DK_CACHE_DIR") or Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
              / "nablaengine")
@@ -1380,8 +1490,10 @@ def _build(units, defines, arch, include, consts, unit_arch=None, prefix="libdk_
                                 str(work / (name + ".o")), str(work / name)], stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, universal_newlines=True)
             if r.returncode:
-                raise RuntimeError(f"nvcc failed on {name}:\n{r.stdout[-4000:]}")
-        with ThreadPoolExecutor(max_workers=max(1, min(len(units), int(os.environ.get("DK_BUILD_JOBS") or 0) or os.cpu_count() or 1))) as ex:
+                hint = (f" (killed by signal {-r.returncode}: probably out of host memory; set DK_BUILD_JOBS lower than "
+                        f"{build_jobs()})") if r.returncode < 0 else ""
+                raise RuntimeError(f"nvcc failed on {name}{hint}:\n{r.stdout[-4000:]}")
+        with ThreadPoolExecutor(max_workers=max(1, min(len(units), build_jobs()))) as ex:
             list(ex.map(compile_unit, sorted(units)))
         r = subprocess.run([nvcc, "-shared", f"-arch={arch}", "-o", str(work / "lib.so"),
                             *(str(work / (n + ".o")) for n in sorted(units))], stdout=subprocess.PIPE,
@@ -1413,7 +1525,9 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
     com_layout(); path, key, arch, rec_words, sizes per variant, built, arch_flags {forward, adjoint}, forward_defines: the -D options
     the forward unit gets for the target, e.g. sm_90's register caps, [] elsewhere; forward_unit: the prefix of the
     library's forward / kinematics entries, <forward_unit>_forward / _kinematics / _kinematics_vjp: dk_fwd where that
-    unit has flags of its own, else FWD_VARIANT's unit dk_kv0_n3). terrain: a nablaengine.terrain.TerrainConfig for a
+    unit has flags of its own, else FWD_VARIANT's unit dk_kv0_n3; forward: the forward kernels, "split" (k_pre /
+    k_post, the default) or "fused" (k_substep, $DK_FOREST_FUSED=1: fused_mode())). terrain: a
+    nablaengine.terrain.TerrainConfig for a
     terrain build (set_terrain() uploads the terrain, raycast() measures it). com_body: the body that
     takes the per-world COM offset (default torso_link, or a fixtures directory's torso_body, for a G1-class model on
     either engine unless routed with engines.prefer_forest; none for the forest engine's other models). params: per-world
@@ -1452,6 +1566,9 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
     constraint rows needed before the capacities truncate them, each the largest over the call's substeps
     (capacity_counts(); forest_engine.capacity_diag; docs/api.md "Capacity diagnostics"); the state, tape, contacts
     and gradients bitwise those of the build without it."""
+    from nablaengine import _backend
+    if _backend.name() == "metal":
+        raise ImportError("nablaengine.jax_ffi: JAX is not supported on Apple GPUs; use nablaengine.torch_ffi")
     import jax
     from nablaengine.params import as_params
     from nablaengine import actuators
@@ -1507,9 +1624,9 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
                     or (_STATE["info"]["maxcon"], _STATE["info"]["nefc"]) != (mc, nefc)
                     or _STATE["info"].get("clamp_implicit") != (list(g1_step.clamp_implicit())
                                                                  if hasattr(g1_step, "clamp_implicit") else None)
-                    or _STATE["info"].get("tree_chol") != (None if E.forest else g1_step.tree_chol_stages(m))):
+                    or _STATE["info"].get("tree_chol") != (_tree_chol_info(E, m))):
                 raise RuntimeError("nablaengine.jax_ffi: already initialised with another model, terrain build, "
-                                   "capacity, actuator model, contact_forces, DK_CLAMP_IMPLICIT or DK_TREE_CHOL (one "
+                                   "capacity, actuator model, contact_forces, DK_CLAMP_IMPLICIT or DK_(FOREST_)TREE_CHOL (one "
                                    "per process)")
             return _STATE["info"]
         path, built, key = _build(units, defines, arch, jax.ffi.include_dir(), consts, unit_arch or None)
@@ -1526,6 +1643,7 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
         rec = g1_tape.rec_words(m, mc, g1_tape.kind(terrain), mr_in, **({"motor": True} if motor else {}))
         if bam is not None:
             rec += _bam_tape_words(m)
+        rec += _gain_tape_words(m, params)
         for v, row in zip(VARIANTS, sz):
             assert tuple(row[2:9]) == (rec, m.nq, m.nv, mc, v[0], v[1], g1_tape.layout(m)["flags"][0]), (v, row)
         lib.dk_launch_info.argtypes = [ctypes.c_int, ctypes.c_void_p]
@@ -1563,7 +1681,7 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
             kin_error = f"the model does not meet the kinematics outputs' assumptions ({e!r})"
         commit, dirty = provenance.source_commit()
         info = dict(path=str(path), key=key, arch=arch, built=built, version=nablaengine.__version__, commit=commit,
-                    dirty=dirty, engine=E.name, adj_stage=adj_stage(E), com_body=com,
+                    dirty=dirty, engine=E.name, adj_stage=adj_stage(E, m), com_body=com,
                     com_layout=com_layout(m, terrain, params), rec_words=rec, nq=m.nq, nv=m.nv, nu=m.nu,
                     nbody=m.nbody, kinematics_error=kin_error, maxcon=mc, nefc=nefc,
                     terrain=terrain.key() if terrain is not None else None,
@@ -1575,7 +1693,7 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
                     obj_mat_words=terrain.material_words() if terrain is not None else 0,
                     motor_limits=mkey, actuator=akey, **_act_info(m, bam),
                     clamp_implicit=(list(E.step.clamp_implicit()) if hasattr(E.step, "clamp_implicit") else None),
-                    tree_chol=None if E.forest else g1_step.tree_chol_stages(m),
+                    tree_chol=_tree_chol_info(E, m),
                     con_words=con_words(m, contact_forces), contact_forces=contact_info(m, cspec),
                     contact_surrogate=bool(contact_surrogate), contact_grad=bool(contact_grad),
                     noslip_pairs=list(nsp) if nsp is not None else None,
@@ -1585,7 +1703,8 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
                     variants=[list(v) for v in VARIANTS], timestep=float(m.opt.timestep), torso_id=int(torso),
                     foot_pairs=[int(p) for p in fp], consts_sha256=chash,
                     arch_flags=dict(forward=fwd_flags, adjoint=adj_flags), forward_defines=fwd_defines,
-                    forward_unit=FWD_UNIT if split else _tag(FWD_VARIANT))
+                    forward_unit=FWD_UNIT if split else _tag(FWD_VARIANT),
+                    forward="fused" if "-DDK_SPLIT=0" in fwd_defines else "split")
         if unit_arch or arch in cuda.N7_VIRTUAL:
             info["front_end"] = {k: cuda.nvvm_version(cuda.virtual_arch(u, arch) or "compute_" + arch[3:])
                                  for k, u in (("forward", "forward"), ("adjoint", None))}
@@ -1613,7 +1732,7 @@ def set_terrain(terrain, devices=None, cell=1.0):
     packed["material"] = terrain.material_upload(_STATE["info"].get("terrain"))
     _STATE["terrain_sand"] = packed["sand"]
     order = ("boxes", "hf_head", "hf_int", "hf_data", "grid", "cell_start", "cell_items", "elem_cell", "material")
-    for d in devices or [d for d in jax.devices() if d.platform == "gpu"]:
+    for d in devices or [d for d in jax.local_devices() if d.platform == "gpu"]:
         arrs = []
         for k in order:
             x = np.ascontiguousarray(packed[k]).reshape(-1)
@@ -1960,7 +2079,8 @@ def backward(tape, friction, com, g_qpos, g_qvel, *, substeps=SUBSTEPS, clamp_kv
                              "g_subtree_com)")
         gq, gv = kinematics_backward(kin[0], kin[1], com, *kin[2:])
         return backward(tape, friction, com, g_qpos + gq, g_qvel + gv, substeps=substeps, clamp_kv=clamp_kv,
-                        normal=normal, ctrl=ctrl, clamp_soft=clamp_soft, cone_mu=cone_mu, impulse_clip=impulse_clip)
+                        normal=normal, ctrl=ctrl, clamp_soft=clamp_soft, cone_mu=cone_mu, impulse_clip=impulse_clip,
+                        g_contacts=g_contacts)
     lib = _kin_lib() if kinematics is not None else init()
     if lib.get("act_words"):
         return _backward_act(lib, tape, friction, com, g_qpos, g_qvel, substeps, clamp_kv, normal, kinematics, act,
@@ -2346,7 +2466,7 @@ def _diag_fn(reset):
 
 
 def read_diagnostics(reset=True):
-    """{name: int} of the counters since the last reset (host sync; call outside jit, after the work to count)."""
+    """{name: int} of the counters of the default device since the last reset (host sync; call outside jit, after the work to count)."""
     init()
     return decode_diagnostics(_diag_fn(bool(reset))())
 

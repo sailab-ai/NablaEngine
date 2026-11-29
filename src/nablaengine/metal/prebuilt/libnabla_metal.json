@@ -1,0 +1,6 @@
+{
+ "engine_swift_sha256": "9283603d5bc76bc638ba2ccbd163b08b1f0d33235e2f49b8beb0d4ad141a54a1",
+ "target": "arm64-apple-macos14.0",
+ "swiftc": "Apple Swift version 6.4.2",
+ "sdk": "27.2"
+}

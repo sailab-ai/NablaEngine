@@ -221,6 +221,16 @@ _SUM = """    for (int q = 0; q < 4; q++) {  // (foot_offset) the batch's offset
 """
 
 
+def _sub_line(src, a, tail, what):
+    head = a.rstrip("\n")
+    k = src.count(head)
+    if k != 1:
+        raise RuntimeError(f"foot_offset: {what}: anchor found {k} times, expected 1: {head[:80]!r}")
+    i = src.index(head)
+    j = src.index("\n", i) + 1
+    return src[:j] + tail + src[j:]
+
+
 def _sub(src, a, b, n, what):
     k = src.count(a)
     if k != n:
@@ -314,7 +324,7 @@ __device__ __forceinline__ bool add_contact(S& s, int pair, int slot, float dist
             xterm = _sub(xterm, a, b, 1, "x term (terrain_sand)")
     fn = fn.replace(rp[0], rp[0] + tail)
     fn = _sub(fn, _PRIM, xterm + _PRIM, 1, "adj_contact_one's primitive VJP")
-    fn = _sub(fn, _B2VJP, _B2VJP_NEW, 1, "adj_contact_one's body-2 pose cotangent")
+    fn = _sub_line(fn, _B2VJP, _B2VJP_NEW[len(_B2VJP):], "adj_contact_one's body-2 pose cotangent")
     src = src[:body] + fn + src[end:]
     src = _sub(src, _PP_DECL, _PP_DECL + "\n    float fop[5] = {0.f, 0.f, 0.f, 0.f, 0.f};  // (foot_offset)", 1,
                "adj_contacts' pp")

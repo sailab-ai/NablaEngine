@@ -318,3 +318,39 @@ __global__ void __launch_bounds__(32 * KIN_WPB) k_kin_vjp(int nw, const float* q
 
 static inline unsigned kin_grid(int nw) { return (unsigned)((nw + KIN_WPB - 1) / KIN_WPB); }
 """
+
+MASS_GUARD = (
+    ("  float S3[3] = {0.f, 0.f, 0.f}, Mb = 0.f;\n",
+     "  float S3[3] = {0.f, 0.f, 0.f}, Mb = 0.f, XI3[3] = {0.f, 0.f, 0.f};  // (+ xipos: the light-subtree fallback)\n",
+     1),
+    ("    for (int k = 0; k < 3; k++) { S3[k] = (s.X[b][k] + c[k]) * Mb; s.C[b][k] = S3[k]; }\n",
+     "    for (int k = 0; k < 3; k++) { XI3[k] = s.X[b][k] + c[k]; S3[k] = XI3[k] * Mb; s.C[b][k] = S3[k]; }\n", 1),
+    ("    for (int k = 0; k < 3; k++) s.C[b][k] = S3[k] / Mb;\n",
+     "    for (int k = 0; k < 3; k++) s.C[b][k] = Mb >= KIN_MINVAL ? S3[k] / Mb : XI3[k];  // (mj_comPos)\n", 1),
+    ("  float fb[3] = {0.f, 0.f, 0.f}, tb[3] = {0.f, 0.f, 0.f}, gr[3] = {0.f, 0.f, 0.f}, gS[3] = {0.f, 0.f, 0.f};\n",
+     "  float fb[3] = {0.f, 0.f, 0.f}, tb[3] = {0.f, 0.f, 0.f}, gr[3] = {0.f, 0.f, 0.f}, gS[3] = {0.f, 0.f, 0.f};\n"
+     "  float dX[3] = {0.f, 0.f, 0.f};  // a light subtree: its COM's cotangent on xipos\n", 1),
+    ("      gS[k] = (b == 1 ? gS[k] + gsc[(size_t)w * NB * 3 + k] + gc1[k] : gS[k]) / s.Mt[b];\n",
+     "      {\n"
+     "        const float cb = b == 1 ? gS[k] + gsc[(size_t)w * NB * 3 + k] + gc1[k] : gS[k];\n"
+     "        const bool heavy = s.Mt[b] >= KIN_MINVAL;\n"
+     "        gS[k] = heavy ? cb / s.Mt[b] : 0.f;\n"
+     "        dX[k] = heavy ? 0.f : cb;\n"
+     "      }\n", 1),
+    ("    for (int k = 0; k < 3; k++) { g[k] = m * gS[k]; fb[k] += g[k]; }\n",
+     "    for (int k = 0; k < 3; k++) { g[k] = s.Mt[b] >= KIN_MINVAL ? m * gS[k] : m * gS[k] + dX[k]; fb[k] += g[k]; }\n",
+     1),
+)
+MASS_GUARD_DEFINE = "#define KIN_MINVAL 1e-15f  // mjMINVAL (kinematics.MASS_GUARD)\n"
+
+
+def mass_guard(src):
+    """src (the kinematics text after world_params' mass edits) with MASS_GUARD."""
+    for a, b, n in MASS_GUARD:
+        if src.count(a) != n:
+            raise RuntimeError(f"forest kinematics: mass guard anchor found {src.count(a)} times, expected {n}: {a[:60]!r}")
+        src = src.replace(a, b)
+    i = src.find("struct KinF {")
+    if i < 0:
+        raise RuntimeError("forest kinematics: struct KinF not found (mass guard)")
+    return src[:i] + MASS_GUARD_DEFINE + src[i:]

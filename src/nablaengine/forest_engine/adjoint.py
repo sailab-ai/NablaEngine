@@ -1655,6 +1655,7 @@ def cuda_source(m, max_contacts=None, terrain=None, max_rows=None, params=None, 
         fbam = load("nablaengine.forest_engine", BAM, "bam_hooks")
         fbam.check(m)
         src = fbam.engine(src, bam, m.nv)
+        src = fbam.c2(src, m)
     from nablaengine.g1_engine import exact_replay
     src = exact_replay.apply(src, m)
     from nablaengine.forest_engine import replay_guard
@@ -1667,6 +1668,10 @@ def cuda_source(m, max_contacts=None, terrain=None, max_rows=None, params=None, 
     src = kdof64.apply(src, m)
     from nablaengine.forest_engine import chol_blk
     src = chol_blk.apply(src, m)
+    from nablaengine.forest_engine import tree_chol
+    src = tree_chol.apply(src, m)
+    from nablaengine.forest_engine import reuse_small
+    src = reuse_small.apply(src, m)
     from nablaengine.forest_engine import world_forces
     src = world_forces.engine(src, m, params)
     from nablaengine.forest_engine import body_params
@@ -1684,6 +1689,16 @@ def cuda_source(m, max_contacts=None, terrain=None, max_rows=None, params=None, 
     from nablaengine.forest_engine import free_gyro
     src = free_gyro.apply(src, m)
     return margin.engine(src, m)
+
+
+def auto_stage(m):
+    """$DK_ADJ_STAGE=auto's stage for model m: 2 where every contact pair has a geom on the world body (the stages
+    differ only in the contacts between two moving bodies: bitwise the same gradients, a smaller adjoint), else 3.
+    Terrain builds add only pairs with the (static) terrain."""
+    for g1, g2 in zip(m.pair_geom1, m.pair_geom2):
+        if int(m.geom_bodyid[g1]) != 0 and int(m.geom_bodyid[g2]) != 0:
+            return 3
+    return 2
 
 
 def engine_constants(m, foot_pairs, com_body=None, terrain=None):

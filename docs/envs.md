@@ -20,8 +20,8 @@ trunc = task.truncated(state2)                      # state2.t >= task.time_limi
 state = task.where(done | trunc, task.reset(key2, 4096), state2)   # nothing resets by itself
 ```
 
-One task per process: the engine library is built for one model. The first `make` compiles it (about a minute);
-later processes load it from the cache.
+One task per process: the engine library is built for one model. The first `make` compiles it (about a minute on
+CUDA, a few seconds on Apple GPUs); later processes load it from the cache.
 
 `make(name, backend="jax", integrator=None, refine=None, iterations=None, reward=None, device=None)`:
 
@@ -82,8 +82,9 @@ original model.
 ## Differences from the originals
 
 - cartpole, acrobot: Euler at a quarter step (`refine=4`) in place of RK4.
-- humanoid: the head and hands are fused into their parents; the reset resamples up to 32 times to avoid an initial
-  contact.
+- humanoid: the engine follows MuJoCo Warp. MuJoCo C (dm_control) and MuJoCo Warp differ in about 5% of the contact
+  states (one step: qvel relative p99 2.6e-2; the engine vs MuJoCo Warp: 6.9e-5). The head and hands are fused into
+  their parents; the reset resamples up to 32 times to avoid an initial contact.
 - finger: the suite's elliptic cone is kept (`convert.to_engine(..., cone="pyramidal")` gives the pyramidal variant);
   the decoration cylinders' contact pairs are left out.
 - hopper, finger: the touch observation comes from the contacts of the control step's last physics step; it is 0

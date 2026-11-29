@@ -80,8 +80,22 @@ def cmd_ref(a):
              warm=warm.astype(np.float32), out_qpos=q1, out_qvel=v1, ncon=ncon,
              region=region, geoms=geoms, iterations=a.iterations, base=np.stack(base, 1),
              mujoco_warp=importlib.metadata.version("mujoco_warp"), fric_scale=a.fric_scale, substeps=S,
-             friction=np.full(B, float(np.asarray(z["friction"]).ravel()[0]) if "friction" in z else 1.0, np.float32))
+             friction=np.full(B, foot_terrain_friction(m, tnames), np.float32))
     print(f"ref: {B} worlds, mean contacts (last substep) {ncon.mean():.1f}, max {ncon.max()}; {a.out}")
+
+
+def foot_terrain_friction(m, tnames):
+    """The friction of the scene's foot-terrain pairs, which the reference simulated with: the per-world friction input
+    the engine needs to match it (foot pairs take the friction input in place of the pair's)."""
+    import mujoco
+    from nablaengine import fixtures
+    g1 = mujoco.MjModel.from_binary_path(str(fixtures.fixtures_dir() / "g1_train.mjb"))
+    meta = fixtures.meta()
+    feet = {g1.geom(int(g)).name for p in meta["foot_pairs"] for g in (g1.pair_geom1[p], g1.pair_geom2[p])} - {"floor"}
+    names = lambda p: {m.geom(int(m.pair_geom1[p])).name, m.geom(int(m.pair_geom2[p])).name}
+    mu = {float(m.pair_friction[p, 0]) for p in range(m.npair) if names(p) & feet and names(p) & set(tnames)}
+    assert len(mu) == 1, f"foot-terrain pairs with frictions {sorted(mu)}"
+    return mu.pop()
 
 
 def terrain_lift(m, d):
