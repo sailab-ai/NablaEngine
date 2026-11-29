@@ -74,18 +74,23 @@ def _step_fn(iterations, substeps, variant):
 
     @mx.custom_function
     def f(qpos, qvel, warm, ctrl, friction, com):
-        q1, v1, w1, _, _ = _run([qpos, qvel, warm, ctrl, friction, com], iterations, substeps, False)
-        return mx.array(q1), mx.array(v1), mx.array(w1)
+        q1, v1, w1, _, (e, t) = _run([qpos, qvel, warm, ctrl, friction, com], iterations, substeps, True)
+        try:  # the tape leaves its slot as a fourth output: the backward reads it there and runs no second forward
+            return mx.array(q1), mx.array(v1), mx.array(w1), mx.array(e[0].tape[t, :qpos.shape[0]])
+        finally:
+            e[2].discard(t)
 
     @f.vjp
     def f_vjp(primals, cotangents, outputs):
         ffi._use_variant(*variant)
-        mx.eval(list(primals) + [c for c in cotangents if isinstance(c, mx.array)])
+        mx.eval([primals[4], primals[5], outputs[3]] + [c for c in cotangents[:2] if isinstance(c, mx.array)])
         B = primals[0].shape[0]
-        _, _, _, _, (e, t) = _run(primals, iterations, substeps, True)
-        eng = e[0]
-        try:
-            with ffi._STATE["lock"]:
+        with ffi._STATE["lock"]:
+            e, t = ffi._tape_slot(B, int(substeps))
+            eng = e[0]
+            try:
+                eng.tape[t, :B] = _host(outputs[3])
+                eng.state(t)["bam"][:] = 0.0
                 c = eng.cot(t + 1)
                 c["gq"][:], c["gv"][:], c["gb"][:] = _host(cotangents[0]), _host(cotangents[1]), 0.0
                 eng.fric[:] = _host(primals[4])
@@ -94,8 +99,8 @@ def _step_fn(iterations, substeps, variant):
                 ffi._count_backward(B)
                 c0 = eng.cot(t)
                 gq, gv, gu = mx.array(c0["gq"]), mx.array(c0["gv"]), mx.array(eng.gctrl[t][:, :eng.nu])
-        finally:
-            e[2].discard(t)
+            finally:
+                e[2].discard(t)
         return gq, gv, mx.zeros_like(primals[2]), gu, mx.zeros_like(primals[4]), mx.zeros_like(primals[5])
 
     _STEPS[key] = f
@@ -104,10 +109,12 @@ def _step_fn(iterations, substeps, variant):
 
 def step(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, substeps=SUBSTEPS, clamp_kv=CLAMP_KV,
          normal=NORMAL):
-    """One control step: (qpos', qvel', warm'), differentiable in qpos, qvel and ctrl (mx.grad, mx.vjp)."""
+    """One control step: (qpos', qvel', warm'), differentiable in qpos, qvel and ctrl (mx.grad, mx.vjp). Every call
+    records the step's tape for its backward (an array of tape_bytes per step, kept by MLX until the gradient is
+    taken or the outputs are dropped); forward() steps without one."""
     import mlx.core as mx
     _check()
     ffi._use_variant(clamp_kv, normal)
     xs = [qpos, qvel, warm, ctrl, friction, com]
     mx.eval([x for x in xs if isinstance(x, mx.array)])
-    return _step_fn(iterations, substeps, ffi._STATE["variant"])(*xs)
+    return _step_fn(iterations, substeps, ffi._STATE["variant"])(*xs)[:3]

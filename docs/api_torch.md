@@ -203,8 +203,9 @@ g = mx.grad(loss)(ctrl)                # through the analytic adjoint
 - `init` takes `torch_ffi.init`'s options and uses the same builds and cache. Shapes and dtypes are `torch_ffi`'s:
   float32, the worlds as the leading dimension.
 - `step` is differentiable with `mx.grad` / `mx.vjp` in `qpos`, `qvel` and `ctrl` (`warm`, `friction` and `com` get
-  zero gradients); its backward runs the step's forward again with a tape. `forward` also returns the per-world info
-  and has no gradients.
+  zero gradients). Every `step` records its tape and hands it to its backward as an array, so the forward runs once;
+  MLX keeps that array (`tape_bytes` per step) until the gradient is taken or the outputs are dropped. `forward`
+  records no tape, also returns the per-world info and has no gradients: use it to step without gradients.
 - Results are bitwise those of `torch_ffi` on Metal (G1 and cartpole-swingup, forward and gradients);
   `python -m nablaengine.metal.check --api mlx` checks them against MuJoCo C.
 - Each call copies its inputs into the engine's buffers and its outputs into new arrays. M4 Pro, G1, env-steps per
