@@ -205,11 +205,15 @@ def constants_text(dev, consts):
         if name not in decl_type:
             raise ValueError(f"constant {name} has no declaration")
         dt = decl_type[name]
+        if dt == "unsigned long long":  # (nb64: more than 32 bodies) the loader copies 32-bit words: low, high per entry
+            assert len(vals) % 2 == 0, name
+            vals = [int(lo) | int(hi) << 32 for lo, hi in zip(vals[0::2], vals[1::2])]
         if dt == "float":
             body = ", ".join(flit(v) for v in vals)
         else:
-            body = ", ".join(str(int(v)) + ("u" if dt.startswith("unsigned") else "") for v in vals)
-        mt = {"float": "float", "int": "int", "unsigned int": "uint"}[dt]
+            sfx = "ul" if dt == "unsigned long long" else "u" if dt.startswith("unsigned") else ""
+            body = ", ".join(str(int(v)) + sfx for v in vals)
+        mt = {"float": "float", "int": "int", "unsigned int": "uint", "unsigned long long": "ulong"}[dt]
         defs.append(f"constant {mt} {name}[{max(len(vals), 1)}] = {{{body if len(vals) else '0'}}};")
     missing = [n for n in decl_type if n not in consts and not n.startswith(("g_prof", "g_aprof"))]
     if missing:

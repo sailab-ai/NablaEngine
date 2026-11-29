@@ -62,6 +62,7 @@ struct dk_rof {  // (a plain struct: the threadgroup states that hold one stay d
 #define __threadfence_block() threadgroup_barrier(mem_flags::mem_threadgroup)
 inline int __popc(uint x) { return (int)popcount(x); }
 inline int __ffs(int x) { return x ? (int)ctz((uint)x) + 1 : 0; }
+inline int __ffsll(ulong x) { return x ? (int)ctz(x) + 1 : 0; }  // (nb64: the 64-bit body masks)
 #define __float_as_uint(x) as_type<uint>((float)(x))
 #define __float_as_int(x) as_type<int>((float)(x))
 #define __uint_as_float(x) as_type<float>((uint)(x))
