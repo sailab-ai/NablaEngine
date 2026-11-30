@@ -38,8 +38,9 @@ for first-order policy learning, trajectory optimization and system identificati
 (`jax.jit`, `jax.grad`, `lax.scan`) and PyTorch (`torch.autograd`, CUDA graphs, `torch.compile`) as a differentiable
 function, with bitwise the same results in both.
 
-- **Fast.** One control step of 4096 worlds in 1.21 ms, its gradient in 1.78 ms, and the full 71x99 Jacobian of the
-  step in 9.7 µs per world (RTX PRO 6000, the G1 engine).
+- **Fast.** 2.3 million humanoid steps per second with gradients on one RTX PRO 6000: one control step of 4096
+  worlds in 1.21 ms, the step and its gradient in 1.78 ms, and the full 71x99 Jacobian of the step in 9.7 µs per
+  world (the G1 engine).
 - **Exact.** Against float64 MuJoCo on 16,384 held-out states: forward median relative error 8.5e-7, gradient median
   relative errors 3.6e-5 / 1.0e-5 / 1.9e-6 (qpos / qvel / ctrl) against float64 finite differences
   (`docs/results/paper_accuracy_heldout_v100.md`).
@@ -48,7 +49,7 @@ function, with bitwise the same results in both.
 **Used by.** [∇Mimic (NablaMimic)](https://github.com/sailab-ai/NablaMimic), whole-body motion tracking learned with
 the engine's simulation gradients.
 
-**Paper.** [∇Mimic: Ultra-Efficient Humanoid Control with Differentiable Simulation](https://sailab.ai/nablamimic/assets/nablamimic.pdf) ([project page](https://sailab.ai/nablamimic/))
+**Paper.** [∇Mimic: Ultra-Efficient Humanoid Control with Differentiable Simulation](https://arxiv.org/abs/2610.41654) ([project page](https://sailab.ai/nablamimic/))
 
 ## Scope
 
