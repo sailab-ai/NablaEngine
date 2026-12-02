@@ -6,6 +6,9 @@
 
 ## News
 
+- **2026-12-02:** [∇PO (NablaPO)](https://github.com/sailab-ai/NablaPO), policy learning through the engine's gradients:
+  humanoid tracking, joystick walking, terrain, object interaction and control benchmarks
+  ([paper](https://arxiv.org/abs/2611.39503), [project page](https://sailab.ai/nablapo/)).
 - **2026-11-28, 1.0.5:** the PyTorch and MLX interfaces on Apple GPUs (Metal, experimental; `docs/api_torch.md`), per-world
   actuator gains on the forest engine, fixes.
 - **2026-11-23, 1.0.2:** on PyPI: `pip install nablaengine`.
@@ -46,10 +49,11 @@ function, with bitwise the same results in both.
   (`docs/results/paper_accuracy_heldout_v100.md`).
 - **Deterministic.** Outputs and gradients are bitwise identical from run to run.
 
-**Used by.** [∇Mimic (NablaMimic)](https://github.com/sailab-ai/NablaMimic), whole-body motion tracking learned with
-the engine's simulation gradients.
+**Used by.** [∇PO (NablaPO)](https://github.com/sailab-ai/NablaPO), policy learning through the engine's gradients, and
+[∇Mimic (NablaMimic)](https://github.com/sailab-ai/NablaMimic), whole-body motion tracking built on it.
 
-**Paper.** [∇Mimic: Ultra-Efficient Humanoid Control with Differentiable Simulation](https://arxiv.org/abs/2610.41654) ([project page](https://sailab.ai/nablamimic/))
+**Papers.** [∇PO: Ultra-Efficient Policy Optimization Through Environment Gradients](https://arxiv.org/abs/2611.39503) ([project page](https://sailab.ai/nablapo/)) ·
+[∇Mimic: Ultra-Efficient Humanoid Control with Differentiable Simulation](https://arxiv.org/abs/2610.41654) ([project page](https://sailab.ai/nablamimic/))
 
 ## Scope
 
@@ -80,8 +84,8 @@ JAX interface is CUDA only. Details:
 ## What you can simulate
 
 - **Humanoids on mixed terrain**: the Unitree G1 and other humanoids on stairs, steps, boxes and rough heightfields,
-  with a height scan and moving platforms (`docs/terrain.md`, `docs/robots.md`). Motion tracking built on the engine:
-  [∇Mimic](https://github.com/sailab-ai/NablaMimic).
+  with a height scan and moving platforms (`docs/terrain.md`, `docs/robots.md`). Policies trained on the engine:
+  [∇PO](https://github.com/sailab-ai/NablaPO), [∇Mimic](https://github.com/sailab-ai/NablaMimic).
 - **Humanoid-object interaction and loco-manipulation**: humanoids and arms with free objects in one scene (forest
   engine): contacts with boxes and convex meshes, per-world objects, contact forces and distance queries with gradients
   (`docs/engines.md`, `docs/api.md`; example scene `scripts/forest/models/g1box.xml`).
