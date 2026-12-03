@@ -9,7 +9,7 @@ description = "Fused CUDA physics with an analytic adjoint for MuJoCo models (le
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]
-authors = [{name = "The NablaEngine Authors"}]
+authors = [{name = "Weyl Lu"}, {name = "Gao Zhu"}, {name = "Shaoxiong Yao"}, {name = "Yubei Chen"}, {name = "The NablaEngine contributors"}]
 requires-python = ">=3.12"
 keywords = ["physics", "simulation", "differentiable", "cuda", "jax", "robotics", "mujoco"]
 classifiers = [

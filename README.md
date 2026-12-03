@@ -195,7 +195,8 @@ fall) drops the extra ones and is flagged and counted (`docs/api.md`, Diagnostic
 
 ## Licence
 
-Apache License 2.0 (`LICENSE`), Copyright 2026 The NablaEngine Authors. `NOTICE` and `THIRD_PARTY_NOTICES.md` list the
+Apache License 2.0 (`LICENSE`), Copyright 2026 The NablaEngine Authors (`AUTHORS`: the people listed there and every
+contributor whose changes are merged). `NOTICE` and `THIRD_PARTY_NOTICES.md` list the
 code derived from MuJoCo Warp and MuJoCo (Apache-2.0) and the model, which is derived from MuJoCo Menagerie's Unitree
 G1 (BSD-3-Clause, `fixtures/mjlab/LICENSE`) with mjlab's configuration (Apache-2.0).
 
@@ -206,7 +207,7 @@ A paper reference will be added here. Until then, please cite the software (`CIT
 ```bibtex
 @software{nablaengine,
   title  = {NablaEngine: fast and exact differentiable physics simulation for embodied AI},
-  author = {{The NablaEngine Authors}},
+  author = {Lu, Weyl and Zhu, Gao and Yao, Shaoxiong and Chen, Yubei and {The NablaEngine contributors}},
   year   = {2026},
   url    = {https://github.com/sailab-ai/NablaEngine}
 }
