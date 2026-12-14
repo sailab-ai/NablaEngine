@@ -1369,8 +1369,11 @@ def build_plan(m, foot_pairs, arch, terrain=None, com_body=None, params=None, ma
         cap["noslip_pairs"] = noslip_pairs
     if capacity_diag:
         cap["capacity_diag"] = True
-    units, consts, defines = library_sources(m, foot_pairs, forward_unit=split, target=arch, terrain=terrain,
-                                              com_body=com_body, **({"params": params} if params else {}), **cap)
+    from nablaengine.forest_engine import fp64 as _fp64
+    import contextlib
+    with (_fp64.wide_numpy() if _fp64.enabled() else contextlib.nullcontext()):
+        units, consts, defines = library_sources(m, foot_pairs, forward_unit=split, target=arch, terrain=terrain,
+                                                  com_body=com_body, **({"params": params} if params else {}), **cap)
     fu = FWD_UNIT if split else _tag(FWD_VARIANT)
     fwd_defines = [d for d in defines[f"{fu}.cu"]
                    if not d.startswith(("-DDK_ADJ_CLAMP_KV=", "-DDK_ADJ_NORMAL="))]
@@ -1383,7 +1386,7 @@ def build_plan(m, foot_pairs, arch, terrain=None, com_body=None, params=None, ma
 
 def common_flags(arch):
     """The nvcc flags of every library unit that has no architecture flags of its own (build_plan's unit_arch)."""
-    return ["-O3", f"-arch={arch}", "-std=c++17", "-Xcompiler", "-fPIC"]
+    return ["-O3", f"-arch={arch}", "-std=c++17", "-Xcompiler", "-fPIC", *os.environ.get("DK_NVCC_EXTRA", "").split()]
 
 
 def unit_command(name, arch, defines, unit_arch=None, include=None):
@@ -1454,13 +1457,24 @@ def cache_dir():
     return d
 
 
+def real_dtype():
+    """The engine's floating type: float32, or float64 in a DK_FP64=1 process (forest_engine.fp64; the JAX side then
+    needs jax_enable_x64)."""
+    from nablaengine.forest_engine import fp64 as _fp64
+    return np.float64 if _fp64.enabled() else np.float32
+
+
 def _build(units, defines, arch, include, consts, unit_arch=None, prefix="libdk_g1"):
-    # DK_FP32_DEFINES="A=1 B": #defines ahead of every unit. Default CV_EPA_C=1 (MuJoCo C 3.17's GJK end and EPA,
-    # ccd.py); DK_FP32_DEFINES=" " gives MuJoCo Warp's version as before
-    ex = "".join(f"#define {d.partition('=')[0]} {d.partition('=')[2]}\n"
-                 for d in os.environ.get("DK_FP32_DEFINES", "CV_EPA_C=1").split())
-    if ex:
-        units = {n: ex + t for n, t in units.items()}
+    from nablaengine.forest_engine import fp64 as _fp64
+    if _fp64.enabled():
+        units = {n: _fp64.transform(t, n) for n, t in units.items()}
+        prefix += "_fp64"
+    else:  # DK_FP32_DEFINES="A=1 B": #defines ahead of every float32 unit. Default CV_EPA_C=1 (MuJoCo C's GJK end and
+        # EPA, as the double build); DK_FP32_DEFINES=" " gives MuJoCo Warp's version as before
+        ex = "".join(f"#define {d.partition('=')[0]} {d.partition('=')[2]}\n"
+                     for d in os.environ.get("DK_FP32_DEFINES", "CV_EPA_C=1").split())
+        if ex:
+            units = {n: ex + t for n, t in units.items()}
     nvcc = cuda.nvcc()
     ver = subprocess.run([nvcc, "--version"], check=True, stdout=subprocess.PIPE, universal_newlines=True).stdout
     if include is None:
@@ -1639,7 +1653,7 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
         lib = ctypes.cdll.LoadLibrary(str(path))
         STATS["loads"] += 1
         lib.dk_set_constants.argtypes = [ctypes.c_void_p, ctypes.c_longlong]
-        c = np.ascontiguousarray(consts, np.float32)
+        c = np.ascontiguousarray(consts, real_dtype())
         rc = lib.dk_set_constants(c.ctypes.data, len(c))
         if rc:
             raise RuntimeError(f"nablaengine.jax_ffi: dk_set_constants failed ({rc})")
@@ -1839,8 +1853,8 @@ def tape_bytes(nworld, substeps=SUBSTEPS, steps=1):
 
 
 def _check(name, x, shape):
-    if x.dtype != np.float32 or tuple(x.shape) != tuple(shape):
-        raise TypeError(f"nablaengine.jax_ffi: {name} must be float32 {tuple(shape)}, got {x.dtype} {tuple(x.shape)}")
+    if x.dtype != real_dtype() or tuple(x.shape) != tuple(shape):
+        raise TypeError(f"nablaengine.jax_ffi: {name} must be {np.dtype(real_dtype()).name} {tuple(shape)}, got {x.dtype} {tuple(x.shape)}")
 
 
 def _forest_kin():
@@ -1867,7 +1881,7 @@ def _kin_lib():
 def _kin_structs(lib, B):
     import jax
     import jax.numpy as jnp
-    return [jax.ShapeDtypeStruct(s, jnp.float32) for s in g1_kin.shapes(_STATE["m"], B).values()]
+    return [jax.ShapeDtypeStruct(s, real_dtype()) for s in g1_kin.shapes(_STATE["m"], B).values()]
 
 
 def _check_kin(lib, B, arrays, what):
@@ -1912,7 +1926,7 @@ def forward(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, sub
                            ("ctrl", ctrl, (B, nu)), ("friction", friction, (B,)), ("com", com, (B, _com_words()))):
         _check(name, x, shape)
     _act_check(lib, act, B)
-    f32 = jnp.float32
+    f32 = jnp.dtype(real_dtype())
     if act is not None:
         if kinematics:
             raise ValueError("nablaengine.jax_ffi: kinematics=True is not available with the BAM servo model yet")
@@ -1989,7 +2003,7 @@ def kinematics_backward(qpos, qvel, com, g_qpos_n, g_xpos, g_xquat, g_cvel, g_su
     _check_kin(lib, B, gk, "g_")
     if dq is not None:
         return dq.kinematics_backward(qpos, qvel, com, *gk)
-    outs = [jax.ShapeDtypeStruct((B, nq), jnp.float32), jax.ShapeDtypeStruct((B, nv), jnp.float32)]
+    outs = [jax.ShapeDtypeStruct((B, nq), jnp.dtype(real_dtype())), jax.ShapeDtypeStruct((B, nv), jnp.dtype(real_dtype()))]
     return tuple(jax.ffi.ffi_call(_STATE["targets"]["kin_bwd"], outs)(qpos, qvel, com, *gk))
 
 
@@ -2115,7 +2129,7 @@ def backward(tape, friction, com, g_qpos, g_qvel, *, substeps=SUBSTEPS, clamp_kv
         kin = (kin[0], kin[1], g_qpos, g_qvel) + kin[2:]
     else:
         kin = (g_qpos, g_qvel)
-    f32 = jnp.float32
+    f32 = jnp.dtype(real_dtype())   # (the engine's floating type: float64 under DK_FP64)
     npw = int(lib.get("param_words", 0))
     nov = int(lib.get("obj_vel_words", 0))
     nom = int(lib.get("obj_mat_words", 0))
@@ -2180,14 +2194,14 @@ def _backward_act(lib, tape, friction, com, g_qpos, g_qvel, substeps, clamp_kv, 
     B = tape.shape[0]
     nq, nv, nu, aw = lib["nq"], lib["nv"], lib["nu"], int(lib["act_words"])
     if g_act is None:
-        g_act = jnp.zeros((B, aw), jnp.float32)
+        g_act = jnp.zeros((B, aw), real_dtype())
     for name, x, shape in (("tape", tape, (B, substeps * lib["rec_words"])), ("friction", friction, (B,)),
                            ("com", com, (B, _com_words())), ("g_qpos", g_qpos, (B, nq)), ("g_qvel", g_qvel, (B, nv)),
                            ("act", act, (B, aw)), ("g_act", g_act, (B, aw))):
         _check(name, x, shape)
     if (int(clamp_kv), int(normal)) not in VARIANTS:
         raise ValueError(f"nablaengine.jax_ffi: no adjoint variant clamp_kv={clamp_kv} normal={normal}")
-    f32 = jnp.float32
+    f32 = jnp.dtype(real_dtype())   # (the engine's floating type: float64 under DK_FP64)
     outs = [jax.ShapeDtypeStruct((B, nq), f32), jax.ShapeDtypeStruct((B, nv), f32), jax.ShapeDtypeStruct((B, nu), f32),
             jax.ShapeDtypeStruct((B,), jnp.int32), jax.ShapeDtypeStruct((B, aw), f32)]
     call = jax.ffi.ffi_call(_STATE["targets"]["bwd_act"], outs)

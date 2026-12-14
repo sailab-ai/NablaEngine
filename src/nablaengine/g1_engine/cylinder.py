@@ -32,8 +32,12 @@ __device__ void cyl_plane_t(const T* pp, const T* n, const T* c, const T* axis_i
   T dist0 = cyl_dot(dc, n);
   // -n without its axis component, ax (ax . n) - n, as ax x (ax x n): in float32 the first form loses the tilt to
   // rounding (its normal component is c * c - 1) once the axis is within 1e-3 of the normal
+#ifdef DK_FP64_UNIT  // the double build checks against MuJoCo C: its order, vec = ax (ax . n) - n
+  T vec[3] = {ax[0] * prjaxis - n[0], ax[1] * prjaxis - n[1], ax[2] * prjaxis - n[2]};
+#else
   T w[3] = {ax[1] * n[2] - ax[2] * n[1], ax[2] * n[0] - ax[0] * n[2], ax[0] * n[1] - ax[1] * n[0]};
   T vec[3] = {ax[1] * w[2] - ax[2] * w[1], ax[2] * w[0] - ax[0] * w[2], ax[0] * w[1] - ax[1] * w[0]};
+#endif
   T len_sqr = cyl_dot(vec, vec);
   if (len_sqr >= 1e-30f) {
     T s = cyl_safe_div(r, t_sqrt(len_sqr));

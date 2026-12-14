@@ -882,7 +882,7 @@ __device__ __forceinline__ void sink_put(Sink& o, int slot, real dist, f3 pc, co
         if n[0] != len(outl):
             raise RuntimeError("cylccd.instantiate: not every out-of-line function of the D1 instance found")
     return ((head + body + tail).replace("@NS@", ns).replace("@REAL@", real)
-            .replace("@VAL@", "x" if real == "float" else "x.v"))
+            .replace("@VAL@", "x" if real == "float" else "(flt)x" if real == "double" else "x.v"))
 
 
 GLOBAL = r"""
