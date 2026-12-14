@@ -201,8 +201,8 @@ def _cylccd_instance(seg):
                "distance)\n  const bool f1 = ", "cy_pair's distance")
     seg = _sub(seg, "else if (!needs_epa && r.dim > 0) {", "else if (!needs_epa && dist < g1.margin && r.dim > 0) {",
                "cy_pair's simplex face")
-    seg = _sub(seg, "    const real di = nc > 1 ? dists[i] : dist;\n    if (di < 0.f) sink_put(",
-               "    const real di = nc > 1 ? dists[i] + g1.margin : dist;\n    if (di < g1.margin) sink_put(",
+    seg = _sub(seg, "    const real di = nc > 1 || mb.cset == 1 ? dists[i] : dist;\n    if (di < 0.f) sink_put(",
+               "    const real di = nc > 1 || mb.cset == 1 ? dists[i] + g1.margin : dist;\n    if (di < g1.margin) sink_put(",
                "cy_pair's contacts")
     seg = _sub(seg, "  int cset;\n};", "  int cset;\n  real marg;  // the clip's margin (forest_engine.margin_convex)\n};",
                "CyBuf")

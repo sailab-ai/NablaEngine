@@ -1455,6 +1455,12 @@ def cache_dir():
 
 
 def _build(units, defines, arch, include, consts, unit_arch=None, prefix="libdk_g1"):
+    # DK_FP32_DEFINES="A=1 B": #defines ahead of every unit. Default CV_EPA_C=1 (MuJoCo C 3.17's GJK end and EPA,
+    # ccd.py); DK_FP32_DEFINES=" " gives MuJoCo Warp's version as before
+    ex = "".join(f"#define {d.partition('=')[0]} {d.partition('=')[2]}\n"
+                 for d in os.environ.get("DK_FP32_DEFINES", "CV_EPA_C=1").split())
+    if ex:
+        units = {n: ex + t for n, t in units.items()}
     nvcc = cuda.nvcc()
     ver = subprocess.run([nvcc, "--version"], check=True, stdout=subprocess.PIPE, universal_newlines=True).stdout
     if include is None:
