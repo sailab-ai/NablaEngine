@@ -575,25 +575,25 @@ def integrator(m):
 
 
 _L_IMPLICIT = """#if DK_CLAMP_IMPLICIT == 2
-    s.L[TRI(i, i)] += h * ((off ? 0.f : c_kv[i] * fabsf(s.kvw[i])) + c_damp[i]);
+    s.L[TRI(i, i)] += h * ((off ? 0.f : @@acc:act_kv(i)@@ * fabsf(s.kvw[i])) + @@acc:dof_damping(i)@@);
 #else
-    s.L[TRI(i, i)] += h * ((off ? 0.f : c_kv[i]) + c_damp[i]);
+    s.L[TRI(i, i)] += h * ((off ? 0.f : @@acc:act_kv(i)@@) + @@acc:dof_damping(i)@@);
 #endif
 """
 _Q_IMPLICIT = """#if DK_CLAMP_IMPLICIT == 2
-    const float kv = ((s.kvoff[i >> 5] >> (i & 31)) & 1u) ? 0.f : c_kv[i] * fabsf(s.kvw[i]);
+    const float kv = ((s.kvoff[i >> 5] >> (i & 31)) & 1u) ? 0.f : @@acc:act_kv(i)@@ * fabsf(s.kvw[i]);
 #else
-    const float kv = ((s.kvoff[i >> 5] >> (i & 31)) & 1u) ? 0.f : c_kv[i];
+    const float kv = ((s.kvoff[i >> 5] >> (i & 31)) & 1u) ? 0.f : @@acc:act_kv(i)@@;
 #endif
-    s.abar[i] -= h * (kv + c_damp[i]) * s.y[i];
+    s.abar[i] -= h * (kv + @@acc:dof_damping(i)@@) * s.y[i];
 """
 _NO_SOFT_KV = """#if DK_CLAMP_IMPLICIT == 2
 #error "DK_CLAMP_IMPLICIT=2 (the implicit kv's fading weight) needs implicitfast"
 #endif
 """
 ENGINE_EULER = (
-    (_L_IMPLICIT, _NO_SOFT_KV + "    (void)off;\n    s.L[TRI(i, i)] += h * c_damp[i];  // Euler, eulerdamp (model_hooks)\n", 1),
-    (_Q_IMPLICIT, "    s.abar[i] -= h * c_damp[i] * s.y[i];  // Euler, eulerdamp: Q = M + h damping (model_hooks)\n", 1),
+    (_L_IMPLICIT, _NO_SOFT_KV + "    (void)off;\n    s.L[TRI(i, i)] += h * @@acc:dof_damping(i)@@;  // Euler, eulerdamp (model_hooks)\n", 1),
+    (_Q_IMPLICIT, "    s.abar[i] -= h * @@acc:dof_damping(i)@@ * s.y[i];  // Euler, eulerdamp: Q = M + h damping (model_hooks)\n", 1),
 )
 ENGINE_EXPLICIT = (
     (_L_IMPLICIT, _NO_SOFT_KV + "    (void)off;  // explicit Euler (model_hooks): qacc' = qacc after the solve\n", 1),
@@ -607,11 +607,11 @@ ENGINE_SPRING = (
     ("DKC float c_kq[NV], c_afrc[NV], c_ctrlr[NV * 2], c_damp[NV], c_gcomp[NB];\n",
      "DKC float c_kq[NV], c_afrc[NV], c_ctrlr[NV * 2], c_damp[NV], c_gcomp[NB];\n"
      "DKC float c_stiff[NV], c_sref[NV];  // joint stiffness, spring reference (model_hooks)\n", 1),
-    ("      s.qsm[i] = act - c_damp[i] * s.qvel[i] - s.qsm[i];\n",
-     "      s.qsm[i] = act - c_damp[i] * s.qvel[i] - c_stiff[i] * (s.qpos[c_dqadr[i]] - c_sref[i]) - s.qsm[i];"
+    ("      s.qsm[i] = act - @@acc:dof_damping(i)@@ * s.qvel[i] - s.qsm[i];\n",
+     "      s.qsm[i] = act - @@acc:dof_damping(i)@@ * s.qvel[i] - c_stiff[i] * (s.qpos[c_dqadr[i]] - c_sref[i]) - s.qsm[i];"
      "  // spring (model_hooks)\n", 1),
-    ("    s.Pv[i] += c_damp[i] * s.lam[i];\n    if (a < 0) continue;\n",
-     "    s.Pv[i] += c_damp[i] * s.lam[i];\n    s.Pq[i] += c_stiff[i] * s.lam[i];  // joint spring (model_hooks)\n"
+    ("    s.Pv[i] += @@acc:dof_damping(i)@@ * s.lam[i];\n    if (a < 0) continue;\n",
+     "    s.Pv[i] += @@acc:dof_damping(i)@@ * s.lam[i];\n    s.Pq[i] += c_stiff[i] * s.lam[i];  // joint spring (model_hooks)\n"
      "    if (a < 0) continue;\n", 1),
 )
 
@@ -822,6 +822,8 @@ def convex_mj_hooks(m, part):
     if meshes:
         hooks += (("#define CV_PAIR convex_pair_r\n", "#define CV_PAIR convex_pair_mj  // (model_hooks.convex_mj_hooks)\n", 1),
                   ("#define CV_PAIR convex_pair\n", "#define CV_PAIR convex_pair_mj  // (model_hooks.convex_mj_hooks)\n", 1))
+    if sbb and sbb_tape(m):
+        hooks += SBB_TAPE_FWD_HOOKS[:1] + (SBB_TAPE_FWD_HOOKS[1:] if part == "engine" else ())
     if sbb:
         old = "    box_box(o, 0, p1, R1, c_gsize + 3 * g1, p2, R2, c_gsize + 3 * g2);\n"
         hooks += ((old, "#if BOX_BOX_CCD  // (model_hooks.sbb_device: nablaengine.ccd's box-box CCD, the tree engine's)\n"
@@ -844,8 +846,19 @@ def convex_mj_hooks(m, part):
             old = "(BOX_BOX_CCD && t1 == 3 && t2 == 3)"
             adj = adj.replace(old, old + "\n      || " + ellipsoid.CCD_COND, 1)
         if sbb:
-            adj_fn = "namespace sbb {\n" + _sbb_adj_device() + "}  // namespace sbb\n" + adj_fn
+            tw = ""
+            if sbb_tape(m):
+                from nablaengine.forest_engine import terrain
+                tw = terrain.ccd_all_source()[1]
+            adj_fn = "namespace sbb {\n" + _sbb_adj_device() + tw + "}  // namespace sbb\n" + adj_fn
             adj = ADJ_SBB + adj
+        if sbb and sbb_tape(m):
+            adj_fn += SBB_TAPE_ADJ_DEVICE
+            if not sbb_tape_read():
+                adj_fn = adj_fn.replace("  const int n = min(__float_as_int(__ldcs(dk_sbbtw)), TWIT_N)",
+                                        "  return nullptr;  // ($DK_SBB_TAPE_READ=0)\n"
+                                        "  const int n = min(__float_as_int(__ldcs(dk_sbbtw)), TWIT_N)")
+            hooks += SBB_TAPE_ADJ_HOOKS
         hooks += ((head, adj_fn + head, 1),
                   ("  if (t1 != 2 || t2 != 2) return -1;\n", adj + "  if (t1 != 2 || t2 != 2) return -1;\n", 1))
         if meshes:
@@ -861,9 +874,132 @@ def sbb_boxbox(m):
     replay of all of it over D1 along 12 pose directions per contact (cyc_adj): that replay took a world with a
     Booster T1 foot-foot contact 10x the adjoint time of the others (V100: 38.3 against 3.8 ms for 4096 such worlds),
     and the slowest worlds set the kernel's time. Multi-tree models (objects) keep cyc_adj (exact tangents also for the EPA
-    features ccd_box_box_vjp takes as points of their boxes)."""
+    features ccd_box_box_vjp takes as points of their boxes) unless $DK_SBB_MULTI (sbb_mode) is 1 or 2."""
     from nablaengine import engines
-    return engines.is_g1_class(m)
+    return sbb_mode() > 0 or engines.is_g1_class(m)
+
+
+SBB_VAR = "DK_SBB_MULTI"
+
+
+def sbb_mode():
+    """$DK_SBB_MULTI (default 0; experimental): 0 multi-tree models' native-CCD box-box pairs keep g1_engine.cylccd's
+    CCD and its replay in the adjoint; 1 they take nablaengine.ccd's box-box CCD and exact VJP as G1-class models do
+    (sbb_boxbox; other contacts than the default where the two CCDs pick other features); 2 as 1, and the split
+    forward collides the box-box pairs in k_ccd and records each contact's dependence on the box poses in the tape
+    (sbb_tape), which the adjoint reads instead of replaying the CCD (gradients bitwise 1's)."""
+    import os
+    v = (os.environ.get(SBB_VAR) or "0").strip()
+    if v not in ("0", "1", "2"):
+        raise ValueError(f"${SBB_VAR}={v!r}: 0, 1 or 2")
+    return int(v)
+
+
+def sbb_tape(m):
+    """Whether a forest build of m records its box-box contacts in the tape (sbb_mode 2 and a native-CCD box-box pair:
+    the record's twit block, forest_engine.terrain's TWIT_N entries of TWIT_W words; k_ccd writes them, the adjoint's
+    adj_pair_geom reads them; more than TWIT_N box-box contacts in a substep, the fused forward and the latency mode
+    leave the rest to the replay)."""
+    return sbb_mode() == 2 and bool(ccd_pairs(m)[1])
+
+
+def sbb_tape_read():
+    """$DK_SBB_TAPE_READ (default 1; for checks): 0 a sbb_tape build's adjoint ignores the recorded entries and replays
+    the box-box CCD (the reference its gradients are compared with bit for bit)."""
+    import os
+    v = (os.environ.get("DK_SBB_TAPE_READ") or "1").strip()
+    if v not in ("0", "1"):
+        raise ValueError(f"$DK_SBB_TAPE_READ={v!r}: 0 or 1")
+    return v == "1"
+
+
+def sbb_tape_words():
+    """The record words of sbb_tape's block (a count, then TWIT_N entries; rounded up to the record alignment)."""
+    from nablaengine.forest_engine import tape, terrain
+    return -(-(1 + terrain.TWIT_N * terrain.TWIT_W) // tape.ALIGN) * tape.ALIGN
+
+
+SBB_TAPE_FWD_HOOKS = (
+    ("(DEFER_BOX && cv_defer(s, pair))) return;", "(DEFER_BOX && (DEFER_BOX == 1 || t1 == 3) && cv_defer(s, pair))) "
+     "return;  // (DEFER_BOX 2: box-box only, model_hooks.sbb_tape)", 1),
+    ("  if (rec) {  // tape: the substep's input state\n",
+     "  if (rec) {  // tape: the substep's input state\n"
+     "    if (PHASE != 2 && lane == 0) rec[OFF_TWIT] = 0.f;  // (model_hooks.sbb_tape: no box-box entries yet; PHASE 2:\n"
+     "    // k_pre_a cleared them, k_ccd wrote them)\n", 1),
+)
+SBB_TAPE_ADJ_HOOKS = (
+    ("    unsigned hd = __float_as_uint(__ldcs(rec + OFF_HDR));\n    s.hdr = (int)hd;\n",
+     "    unsigned hd = __float_as_uint(__ldcs(rec + OFF_HDR));\n    s.hdr = (int)hd;\n"
+     "    dk_sbbtw = rec + OFF_TWIT;  // (model_hooks.sbb_tape: the record's box-box entries)\n", 1),
+    ("""                                             float* gb) {
+  int g1 = PG1(pair), g2 = PG2(pair);
+""", """                                             float* gb) {
+  if (c_gtype[PG1(pair)] == 3 && c_gtype[PG2(pair)] == 3) {  // (model_hooks.sbb_tape: the forward's entry, else ADJ_SBB)
+    const float* tw = sbb_find((int)pair, slot);
+    if (tw) {
+      *nu = __int_as_float(0x7f800000);
+      if (cot)
+        for (int k = 0; k < 12; k++) gb[k] = 0.f;
+      if (!sbb::ccd_wit_vjp(tw, cot, gb, dist, pos, fr)) return -1;
+      return (-0.5f < fr[1] && fr[1] < 0.5f) ? 0 : ADJ_BR_FRAME_Z;
+    }
+  }
+  int g1 = PG1(pair), g2 = PG2(pair);
+""", 1),
+)
+SBB_TAPE_ADJ_DEVICE = r"""// (model_hooks.sbb_tape) the record's box-box entries (k_ccd) and the one of contact (pair, slot k) or null
+__shared__ const float* dk_sbbtw;
+__device__ __forceinline__ const float* sbb_find(int pair, int k) {
+  const int n = min(__float_as_int(__ldcs(dk_sbbtw)), TWIT_N), key = pair | k << 16;
+  for (int i = 0; i < n; i++) {
+    const float* d = dk_sbbtw + 1 + TWIT_W * i;
+    if (__float_as_int(__ldcs(d)) == key) return d;
+  }
+  return nullptr;
+}
+"""
+SBB_TAPE_HOST_HOOKS = (
+    ("""  substep_pre<1>(s, ctrl + (size_t)w * NU, lane, nullptr);  // (no tape: k_pre writes it)
+""", """  if (tape && lane == 0) tape[((size_t)w * nsub + k) * REC_WORDS + OFF_TWIT] = 0.f;  // (model_hooks.sbb_tape: k_ccd's
+  // box-box entries)
+  substep_pre<1>(s, ctrl + (size_t)w * NU, lane, nullptr);  // (no tape: k_pre writes it)
+""", 1),
+    ("__global__ void k_ccd(const int2* cvq, const int* cvn, int cap, Hand* work, const float* fric) {",
+     "__global__ void k_ccd(const int2* cvq, const int* cvn, int cap, Hand* work, const float* fric, float* tape, int k,\n"
+     "                      int nsub) {", 1),
+    ("""#if HAS_BOX
+  if (t2 == 3) box_pair(g1, t1, g.gx[g1], g.gq[g1], g2, g.gx[g2], g.gq[g2], o);
+#endif
+""", """#if HAS_BOX
+  if (tape && t1 == 3 && t2 == 3) {  // (model_hooks.sbb_tape) box-box with the tape: box_pair's CCD with every
+    // contact's dependence on the poses, into the record (TWIT_N entries)
+    float R1[9], R2[9];
+    quat2mat(g.gq[g2], R2);
+    quat2mat(g.gq[g1], R1);
+    if (!sbb::boxes_separated(g.gx[g1], R1, c_gsize + 3 * g1, g.gx[g2], R2, c_gsize + 3 * g2)) {
+      sbb::CcdWit wits[SINK_MAX];
+      sbb::ccd_box_box_all(g.gx[g1], R1, c_gsize + 3 * g1, g.gx[g2], R2, c_gsize + 3 * g2, o, wits);
+      float* rec = tape + ((size_t)w * nsub + k) * REC_WORDS;
+      for (int j = 0; j < o.n; j++) {
+        const int r = atomicAdd(reinterpret_cast<int*>(rec + OFF_TWIT), 1);
+        if (r < TWIT_N) sbb::twit_put(rec + OFF_TWIT + 1 + TWIT_W * r, pair, 0, o, j, wits[j]);
+      }
+    }
+  } else if (t2 == 3) {
+    box_pair(g1, t1, g.gx[g1], g.gq[g1], g2, g.gx[g2], g.gq[g2], o);
+  }
+#endif
+""", 1),
+    ("      k_ccd<<<(cvcap + 63) / 64, 64, 0, st>>>(cvq, cvn, cvcap, hand, fric);\n",
+     "      k_ccd<<<(cvcap + 63) / 64, 64, 0, st>>>(cvq, cvn, cvcap, hand, fric, tape, k, nsub);\n", 1),
+)
+
+
+def sbb_tape_host(src, m):
+    """The host text of a sbb_tape build: k_pre_a clears the record's count, k_ccd writes the entries; else src."""
+    if not sbb_tape(m):
+        return src
+    return _apply(src, SBB_TAPE_HOST_HOOKS)
 
 
 def sbb_device(m):
@@ -879,6 +1015,9 @@ def sbb_device(m):
     sep = wrap[:wrap.index("template <class S>\n__device__ void box_box(")]
     assert "__device__ bool boxes_separated(" in sep
     hdr = "".join(f"#ifndef {l.split()[1]}\n{l}\n#endif\n" for l in ccd.header(m).splitlines())
+    if sbb_tape(m):
+        from nablaengine.forest_engine import terrain
+        sep += terrain.ccd_all_source()[0]
     return ("// a G1-class model's box-box pairs (forest_engine.model_hooks.sbb_device: nablaengine.ccd's CCD, the tree\n"
             "// engine's)\n" + hdr + "namespace sbb {\n" + dev + sep + "}  // namespace sbb\n")
 

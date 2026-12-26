@@ -202,11 +202,13 @@ __device__ __forceinline__ void fg_adj_cols(Adj& s, float* z0, float* z1, float*
 __device__ __forceinline__ void fg_adj_u(Adj& s, const float* z0, const float* z1, const float* z2, int lane) {
   for (int f = lane; f < NFG; f += 32) {
     const int d0 = c_fg_dof[f];
-    const float* z[3] = {z0 + d0, z1 + d0, z2 + d0};
     float r[3], B[9];  // B = I + Z_r' (3 x 3), r = a_adv bar_r - Z_l' a_adv bar_l
+    float zv[3][6];  // (values, not pointers: the z's may live in different address spaces on Metal)
+    for (int j = 0; j < 6; j++) { zv[0][j] = z0[d0 + j]; zv[1][j] = z1[d0 + j]; zv[2][j] = z2[d0 + j]; }
     for (int k = 0; k < 3; k++) {
-      r[k] = s.abar[d0 + 3 + k] - (z[k][0] * s.abar[d0] + z[k][1] * s.abar[d0 + 1] + z[k][2] * s.abar[d0 + 2]);
-      for (int j = 0; j < 3; j++) B[3 * k + j] = (k == j ? 1.f : 0.f) + z[k][3 + j];
+      const float* zk = zv[k];
+      r[k] = s.abar[d0 + 3 + k] - (zk[0] * s.abar[d0] + zk[1] * s.abar[d0 + 1] + zk[2] * s.abar[d0 + 2]);
+      for (int j = 0; j < 3; j++) B[3 * k + j] = (k == j ? 1.f : 0.f) + zk[3 + j];
     }
     const float c0 = B[4] * B[8] - B[5] * B[7], c1 = B[5] * B[6] - B[3] * B[8], c2 = B[3] * B[7] - B[4] * B[6];
     const float idet = 1.f / (B[0] * c0 + B[1] * c1 + B[2] * c2);
@@ -262,14 +264,112 @@ def _once(src, a, b):
     return src.replace(a, b)
 
 
-def apply(src, m):
+def per_world(m, params):
+    """The standalone free bodies (index f in bodies()) whose inertials are per world (PhysicsParams body_inertial):
+    {f: inertial slot}; {} without the field."""
+    if not params or "body_inertial" not in getattr(params, "fields", ()):
+        return {}
+    from nablaengine.forest_engine import body_params
+    ids = body_params.inertial_ids(m, params)
+    return {f: ids.index(b) for f, b in enumerate(bodies(m)) if b in ids}
+
+
+PW_KC = ("__device__ __forceinline__ void fg_kc(int f, const float* w, float* K, float* C) {\n"
+         "  const float* p = c_fg + 10 * f;\n",
+         "__device__ __forceinline__ void fg_kc(const float* p, const float* w, float* K, float* C) {\n")
+PW_HG = ("__device__ __forceinline__ void fg_hg(int f, const float* w, const float* R, float h, float* G) {\n"
+         "  float K[9], C[9];\n  fg_kc(f, w, K, C);\n  const float hm = -h * c_fg[10 * f];\n",
+         "__device__ __forceinline__ void fg_hg(const float* p, const float* w, const float* R, float h, float* G) {\n"
+         "  float K[9], C[9];\n  fg_kc(p, w, K, C);\n  const float hm = -h * p[0];\n")
+PW_HG_CALL = ("  fg_hg(f, w, R, h, G);\n", "  float fp[10];\n  fg_row_of(s, f, fp, 0);  // (free_gyro: per world)\n"
+              "  fg_hg(fp, w, R, h, G);\n")
+PW_SPLIT = (("  const unsigned* kvoff;  // in Hand\n",
+             "  const unsigned* kvoff;  // in Hand\n#if DK_FREE_GYRO\n  const float* fgr;  // in Hand (free_gyro)\n#endif\n"),
+            ("struct Hand {\n", "struct Hand {\n#if DK_FREE_GYRO\n  float fgr[NFG * 10];  // the per-world rows, k_pre's "
+             "(free_gyro)\n#endif\n"))
+PW_SPLIT_HOST = (("  for (int i = lane; i < NV; i += 32) { g.qsm[i] = s.qsm[i]; g.qacc0[i] = s.qacc0[i];",
+             "#if DK_FREE_GYRO\n  for (int f = lane; f < NFG; f += 32) fg_row(s.com, f, g.fgr + 10 * f);  // (free_gyro)\n"
+             "#endif\n  for (int i = lane; i < NV; i += 32) { g.qsm[i] = s.qsm[i]; g.qacc0[i] = s.qacc0[i];"),
+            ("    s.kvoff = g.kvoff;\n", "    s.kvoff = g.kvoff;\n#if DK_FREE_GYRO\n    s.fgr = g.fgr;  // (free_gyro)\n#endif\n"))
+PW_HG_CALL_ADJ = ("    fg_hg(f, w, R, h, G);\n", "    float fp[10];\n    fg_row(s.com, f, fp);  // (free_gyro: per world)\n"
+                  "    fg_hg(fp, w, R, h, G);\n")
+PW_MASS = ("    const float m = c_fg[10 * f];\n", "    float fp[10];\n    fg_row(s.com, f, fp);  // (free_gyro: per world)\n"
+           "    const float m = fp[0];\n")
+PW_ROW = r"""// body f's row (c_fg's layout) in this world: the model's, or from body_ipos for a per-world inertial body
+// (forest_engine.free_gyro.per_world): I_c = R diag(moments) R' with R the model's inertia frame (body_iquat)
+__device__ __forceinline__ void fg_row(const float* com, int f, float* p) {
+  for (int i = 0; i < 10; i++) p[i] = c_fg[10 * f + i];
+  if (c_fg_ib[f] < 0) return;
+  float ip[7];
+  body_ipos(c_fg_body[f], com, ip);
+  const float* R = c_fg_iR + 9 * f;
+  p[0] = ip[3];
+  for (int k = 0; k < 3; k++) p[1 + k] = ip[k];
+  const int ii[6] = {0, 1, 2, 0, 0, 1}, jj[6] = {0, 1, 2, 1, 2, 2};
+  for (int e = 0; e < 6; e++) {
+    const float* a = R + 3 * ii[e];
+    const float* b = R + 3 * jj[e];
+    p[4 + e] = a[0] * b[0] * ip[4] + a[1] * b[1] * ip[5] + a[2] * b[2] * ip[6];
+  }
+}
+// the row in a forward state: the split forward's k_post state carries k_pre's rows (fgr), the others the com array
+template <class S>
+__device__ __forceinline__ auto fg_row_of(const S& s, int f, float* p, int) -> decltype((void)s.fgr) {
+  for (int i = 0; i < 10; i++) p[i] = s.fgr[10 * f + i];
+}
+template <class S>
+__device__ __forceinline__ void fg_row_of(const S& s, int f, float* p, long) { fg_row(s.com, f, p); }
+"""
+
+
+def _per_world_edits(src, m, pw):
+    bs = bodies(m)
+    Rs = []
+    for b in bs:
+        R = np.zeros(9)
+        mujoco.mju_quat2Mat(R, m.body_iquat[b])
+        Rs += list(R)
+    tab = (f"__device__ const int c_fg_body[NFG] = {{{', '.join(str(int(b)) for b in bs)}}}, c_fg_ib[NFG] = "
+           f"{{{', '.join(str(pw.get(f, -1)) for f in range(len(bs)))}}};\n"
+           f"__device__ const float c_fg_iR[NFG * 9] = {{{', '.join(_f(x) for x in Rs)}}};\n")
+    a = "__device__ __forceinline__ void fg_kc("
+    if src.count(a) != 1 or "void body_ipos(" not in src[:src.index(a)]:
+        raise RuntimeError("free_gyro: per-world rows need body_ipos ahead of the block")
+    src = src.replace(a, tab + PW_ROW + a)
+    for x, y in (PW_KC, PW_HG):
+        src = _once(src, x, y)
+    src = _once(src, PW_HG_CALL[0] + "  for (int i = 0; i < 6; i++)\n    for (int j = 0; j < 3; j++) A[i][3 + j]",
+                PW_HG_CALL[1] + "  for (int i = 0; i < 6; i++)\n    for (int j = 0; j < 3; j++) A[i][3 + j]")
+    src = _once(src, PW_HG_CALL_ADJ[0], PW_HG_CALL_ADJ[1])
+    src = _once(src, PW_MASS[0], PW_MASS[1])
+    if "struct SimNT" in src and "struct Hand {" in src:
+        for x, y in PW_SPLIT:
+            src = _once(src, x, y)
+    n = src.count("fg_kc(f, ")
+    if n != 2:
+        raise RuntimeError(f"free_gyro: fg_adj_compose's fg_kc calls found {n} times")
+    return src.replace("fg_kc(f, ", "fg_kc(fp, ")
+
+
+def host(src, m, params):
+    """The host kernels' text (k_pre, k_post of the split forward) of a build with per_world bodies: k_pre writes the
+    rows into Hand, k_post's state points at them; unchanged otherwise (or without those kernels)."""
+    if not applies(m) or not per_world(m, params) or PW_SPLIT_HOST[0][0] not in src:
+        return src
+    for x, y in PW_SPLIT_HOST:
+        src = _once(src, x, y)
+    return src
+
+
+def apply(src, m, params=None):
     """The edits for a model with standalone free bodies under implicitfast (bodies()); the text unchanged otherwise.
-    On the final text (after world_params: a per-world damping build reads s.dampw)."""
+    On the final text (after world_params: a per-world damping build reads s.dampw). params: a build whose
+    body_inertial sets such a body's inertials takes them per world in the block (per_world); others: the model's."""
     if not applies(m):
         return src
     check(m)
-    damp = "s.dampw[d]" if "s.dampw[i]" in src else "c_damp[d]"
-    src = _once(src, DEF_ANCHOR, _defs(m, damp.replace("[d]", "[(d)]")) + DEF_ANCHOR)
+    from nablaengine.features import accessors
+    src = _once(src, DEF_ANCHOR, _defs(m, accessors.acc("dof_damping", "(d)")) + DEF_ANCHOR)
     src = _once(src, ADJ_DEF_ANCHOR, ADJ_DEVICE + ADJ_DEF_ANCHOR)
     src = _once(src, FWD_ANCHOR, "#if DK_FREE_GYRO  // (forest_engine.free_gyro: a_adv of the standalone free bodies)\n"
                 "  __syncwarp();\n  for (int f = lane; f < NFG; f += 32) fg_solve(s, f, h);\n  __syncwarp();\n#endif\n"
@@ -285,4 +385,7 @@ def apply(src, m):
     head = ADJ_COMPOSE_ANCHOR if ADJ_COMPOSE_ANCHOR in src else ADJ_COMPOSE_MOTOR
     src = _once(src, head, head + "#if DK_FREE_GYRO  // (forest_engine.free_gyro)\n"
                 "  fg_adj_compose(s, lane);\n#endif\n")
+    pw = per_world(m, params)
+    if pw:
+        src = _per_world_edits(src, m, pw)
     return src

@@ -457,6 +457,39 @@ def _kap(call, params):
                 "      const float kap = s.sur_clip / imp_c;\n      sur_kap = kap;\n")
 
 
+CALL_ARGS = "adj_contact_one(s, c, pair, slot, zone, cw, dbg)"
+
+
+def _contacts_use(src):
+    head, tail = CALL_ARGS[:-1], ")"
+    pat = re.escape(CONTACTS_USE[0]).replace(re.escape(CALL_ARGS), re.escape(head) + r"([^)\n]*)" + re.escape(tail))
+    hits = re.findall(pat, src)
+    if len(hits) != 1:
+        raise RuntimeError(f"surrogate: adj_contacts' adj_contact_one call found {len(hits)} times")
+    extra = hits[0]
+    if re.sub(r", \w+| CC_REC_ARG", "", extra):
+        raise RuntimeError(f"surrogate: adj_contact_one's arguments after dbg: {extra!r}")
+    call = head + extra + tail
+    return CONTACTS_USE[0].replace(CALL_ARGS, call), CONTACTS_USE[1].replace(CALL_ARGS, call)
+
+
+def _replay_decls(decls):
+    out, stack = [], []
+    for line in decls.splitlines(keepends=True):
+        if line.startswith("#"):
+            if line.rstrip("\n") == "#if !CC_COOP_ON":
+                stack.append(line)
+                continue
+            if line.rstrip("\n") == "#endif" and stack:
+                stack.pop()
+                continue
+            raise RuntimeError(f"surrogate: adj_contact_one's replay declarations: {line!r}")
+        out.append(line)
+    if stack:
+        raise RuntimeError("surrogate: adj_contact_one's replay declarations (#if without #endif)")
+    return "".join(out)
+
+
 def apply(src, m, params=None):
     """The engine source (adjoint.cuda_source's full text, after forest_engine.world_params' edits of a build with
     per-world parameters params) with the surrogates; asserts every anchor once."""
@@ -473,12 +506,11 @@ def apply(src, m, params=None):
         src = _rep(src, call4, _kap(_sur_call(call4, True).replace(ARGS4, ARGS4.replace("PMUS(pair)", mus)), params))
     src = _rep(src, PSI_CALL3, _kap(_sur_call(PSI_CALL3, False), params))
     src = _rep(src, *PRIMITIVE)
-    cu = CONTACTS_USE if not params else tuple(x.replace("cw, dbg)", "cw, dbg, pp)") for x in CONTACTS_USE)
-    src = _rep(src, *cu)
+    src = _rep(src, *_contacts_use(src))
     if params:
         src = _params(src, m, params)
-    mt = re.search(r"  float d, p\[3\], fr\[9\], nu;\n((?:  [^\n]*;[^\n]*\n)*?)  const int br = adj_pair_geom\(pair, slot, "
-                   r"s\.gx, s\.gq, &d, p, fr, &nu, nullptr, nullptr([^)]*)\);\n", src)
+    mt = re.search(r"  float d, p\[3\], fr\[9\], nu;\n((?:(?:  [^\n]*;[^\n]*|#[^\n]*)\n)*?)  const int br = "
+                   r"adj_pair_geom\(pair, slot, s\.gx, s\.gq, &d, p, fr, &nu, nullptr, nullptr([^)]*)\);\n", src)
     assert mt, "surrogate: adj_contact_one's replay call"
     from nablaengine.forest_engine import adjoint
     hess = HESSIAN.replace("@MVID@", mt.group(2)).replace("@ROW0@", adjoint.contact_row_line(src))
@@ -490,8 +522,8 @@ def apply(src, m, params=None):
                         f"const float wv = dot3(fr, Ov), wa = dot3(fr, Oa), mus = {mus};")
             hess = _rep(hess, "const float musj = dm == 4 ? PMUS(pj) : 0.f;",
                         "const float musj = dm == 4 ? (PFOOT(pj) ? s.musw : PMUS(pj)) : 0.f;")
-    hess = hess.replace("  float d, p[3], fr[9], nu;\n  adj_pair_geom(", "  float d, p[3], fr[9], nu;\n" + mt.group(1)
-                        + "  adj_pair_geom(")
+    hess = hess.replace("  float d, p[3], fr[9], nu;\n  adj_pair_geom(", "  float d, p[3], fr[9], nu;\n"
+                        + _replay_decls(mt.group(1)) + "  adj_pair_geom(")
     src = _rep(src, HESSIAN_ANCHOR, hess + HESSIAN_ANCHOR)
     src = _rep(src, *KERNEL_SIG)
     src = _rep(src, *KERNEL_INIT)

@@ -77,6 +77,10 @@ original model.
 - Mocap bodies are frozen at their model pose. Frame sensors on a fused body move to an added site; other sensors that
   pin the body are dropped. The engine computes no MuJoCo sensors.
 - condim-6 pairs are refused (H17); `to_engine(..., condim6_to=3)` converts them with a warning. No task here has any.
+- Fluid forces (`opt.density`, `viscosity`, `wind`) are kept; fused bodies keep the source model's drag
+  ([engines.md](engines.md), "Fluid forces"). `to_engine(..., fluid="drop")` removes them.
+- `to_engine(..., native_ccd="off")` sets MuJoCo's `mjDSBL_NATIVECCD` (box-box pairs by the box-box primitive); the
+  default `"source"` keeps the source model's flag.
 - Everything removed or changed is listed in `Converted.notes`.
 
 ## Differences from the originals

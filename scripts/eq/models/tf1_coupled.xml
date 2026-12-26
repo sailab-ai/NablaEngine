@@ -1,0 +1,43 @@
+<!-- TF1: tendon frictionloss on a 4-dof arm (hinge, hinge, slide, hinge), implicitfast, no contacts. Tendon "cpl"
+     couples h1 and h2 (coefs 1, -0.6) with frictionloss 0.4 and its own solreffriction / solimpfriction; tendon "lim"
+     (s3, h4) has frictionloss 0.15 and a limit; h4 has a dof frictionloss row too (dof rows and tendon rows together).
+     Motors drive the joints, so the rows switch between their frictionloss (linear) and quadratic pieces. -->
+<mujoco model="eq_tf1_coupled">
+  <option timestep="0.002" integrator="implicitfast"/>
+  <default>
+    <joint damping="0.05" armature="0.002"/>
+    <geom type="capsule" size="0.02" density="500" contype="0" conaffinity="0"/>
+  </default>
+  <worldbody>
+    <body name="l1" pos="0 0 1">
+      <joint name="h1" axis="0 0 1"/>
+      <geom fromto="0 0 0 0.2 0 0"/>
+      <body name="l2" pos="0.2 0 0">
+        <joint name="h2" axis="0 1 0"/>
+        <geom fromto="0 0 0 0.2 0 0"/>
+        <body name="l3" pos="0.2 0 0">
+          <joint name="s3" type="slide" axis="1 0 0"/>
+          <geom fromto="0 0 0 0.15 0 0"/>
+          <body name="l4" pos="0.15 0 0">
+            <joint name="h4" axis="0 1 0" frictionloss="0.02"/>
+            <geom fromto="0 0 0 0.1 0 -0.05"/>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <tendon>
+    <fixed name="cpl" frictionloss="0.4" solreffriction="0.01 1" solimpfriction="0.92 0.97 0.001">
+      <joint joint="h1" coef="1"/><joint joint="h2" coef="-0.6"/>
+    </fixed>
+    <fixed name="lim" frictionloss="0.15" limited="true" range="-0.08 0.08">
+      <joint joint="s3" coef="1"/><joint joint="h4" coef="0.1"/>
+    </fixed>
+  </tendon>
+  <actuator>
+    <motor joint="h1" ctrlrange="-1 1"/>
+    <motor joint="h2" ctrlrange="-2 2"/>
+    <motor joint="s3" ctrlrange="-3 3"/>
+    <motor joint="h4" ctrlrange="-0.5 0.5"/>
+  </actuator>
+</mujoco>

@@ -26,8 +26,10 @@ knobs. There are two kinds of `DK_*` knobs:
 | `CUDA_VISIBLE_DEVICES` | all GPUs | GPUs a process uses; `DK_ARCH` follows the first | no (one GPU type) |
 | `DK_FIXTURES` | `<checkout>/fixtures/mjlab`, else the packaged copy (model only) | fixtures directory (default model and references) | selects data |
 | `DK_BENCH_DATA` | `<checkout>/benchmarks/data`, else the packaged copy (`mf_s0` only) | where benchmark state sets are read from | selects data |
+| `DK_UNIT_CACHE` | `0` | `1`: keep every translation unit's object in `$DK_CACHE_DIR/units` and reuse it in later library builds with the same unit (a development aid; never pruned) | no |
 | `DK_KEEP_WORK` | unset | `1` keeps the scripts' temporary work directories | no |
 | `TMPDIR` | `/tmp` | where work directories are made | no |
+| `DK_RAYS_FLAGS` | unset | extra nvcc options of the ray-casting sensor library, separated by spaces (part of its cache key) | build-only; as the options |
 | `JAX_PLATFORMS` | JAX's | some scripts set `cpu` | no |
 | `XLA_PYTHON_CLIENT_PREALLOCATE` | `true` | set `false` when JAX shares a GPU | no |
 
@@ -40,8 +42,17 @@ knobs. There are two kinds of `DK_*` knobs:
 | `DK_CLAMP_IMPLICIT_DELTA` | `0.2` | width of mode 2 (only with `DK_CLAMP_IMPLICIT=2`) | yes (mode 2) |
 | `DK_MAXCON` | 64 (32 for models with at most 64 pairs) | contact capacity per world; experiment switch, warns when set (prefer `init(max_contacts=)`) | yes |
 | `DK_OVERFLOW_WARN` | `0` | `1`: diagnostics readers warn on contact / row capacity overflow | no |
+| `DK_WARN_NONCONV` | `1` | `0`: no Newton convergence probe and warning on the first step function | no |
+| `DK_WARN_NONCONV_THRESHOLD` | `0.05` | share of non-converged probe steps above which it warns | no |
 | `DK_ALLOW_UNSUPPORTED` | unset | comma-separated capability codes (or `all`) turned into warnings; the result is no longer MuJoCo's physics | yes, for the models it lets through |
 | `DK_DEFER_BOX` | `0` | forest: `1` computes box-box and capsule-box pairs in the deferred collision kernel | yes (contact order) |
+| `DK_CVQ_PER_WORLD` | the model's deferred pairs, 64 to 1024 | forest: entries per world of the deferred-pair queue (1-4096); pairs that find it full are computed in the collision kernel instead (slower, same contacts) | no |
+| `DK_NEWTON_ZONE_STOP` | `1` | forest: the Newton solve ends after `K` consecutive steps that changed no constraint row's zone (that step reached the minimizer); `0`: off, the behaviour before 1.1.0. The gradient of a state with a row at its zone boundary can differ from `0`'s by a few percent | `0`: rounding (bitwise the releases before 1.1.0); other `K`: rounding |
+| `DK_NEWTON_LS` (experimental) | `0` | forest: `1` ends a line search at a fixed point of its passes (skips passes that repeat the same step); `2` adds rounding-level exits and a bisection fallback; `3` is `2` starting at step 1 | `1`: no; `2`, `3`: rounding |
+| `DK_CONTACT_REFRESH` (experimental) | `1` | forest: `k` > 1 runs the collision only on substep 0 of each control step and every k-th substep after; the substeps in between keep the contacts and re-evaluate their distances (`docs/contact_refresh.md`) | `k` > 1: yes (other physics) |
+| `DK_SBB_MULTI` (experimental) | `0` | forest, models with several trees: `1` collides box-box pairs with the analytic box-box CCD and its exact VJP (as G1-class models do); `2` also records each contact's pose dependence in the tape instead of replaying the collision in the backward. Not in terrain builds | `1`, `2`: yes (another box-box collision) |
+| `DK_TERRAIN_SLOT_PACK` | `1` | forest terrain builds with object slots: the slots' broad phase runs on full warps; `0`: one pair per lane | no (while no world's contact capacity overflows) |
+| `DK_TERRAIN_DEFER_BOX` | `1` (sm_90: `0`) | forest terrain builds with a box robot geom: the box's collision with terrain boxes and object slots runs in a separate kernel and its pose dependence is recorded in the tape | no |
 | `DK_ENVS_FK` | `auto` | PyTorch envs kinematics form: `batched`, `bodies`, `auto` | rounding |
 | `DK_GJK_MJ4` | `0` | `1`: MuJoCo Warp's newer GJK termination rule | only in degenerate GJK cases |
 | `DK_CCD_NT` | `4` | tangents per pass in the native-CCD contact VJP: 1, 2, 3, 4, 6 or 12; larger is faster and uses more local memory | n > 1: rounding |
@@ -53,6 +64,30 @@ knobs. There are two kinds of `DK_*` knobs:
 | `DK_FOREST_REUSE_SMALL` (experimental) | `0` | `1`: forest models with at most 32 dofs re-use the Newton factor while no row changes zone (RTX 3090, Microduck, 4096 worlds: forward 2.50 -> 2.32 ms per control step); no effect where `DK_FOREST_TREE_CHOL=1` takes the Newton factor | no |
 | `DK_FOREST_BAM_C2` (experimental) | `0` | `1`: forest BAM builds (`actuator="bam"`, at most 32 bodies) run the backward's pass through M(q) as channel-2-only sweeps (RTX 3090, 4096 worlds, forward + backward: Microduck 4.04 -> 3.76 ms, G1 7.6 -> 6.9 ms) | rounding (gradients; the forward bitwise) |
 | `DK_FOREST_CHOL_BLK` (experimental) | `0` | `1`: register-blocked Cholesky for forest models with 44-64 dofs (faster from 44 dofs on V100) | 49-64 dofs on V100: no; otherwise rounding |
+| `DK_CCD_FLOAT` (experimental) | `0` | `1`: forest models with native-CCD pairs run the CCD forward in plain float (FMA-contracted) instead of explicitly rounded arithmetic; not with per-pair contact margins | yes |
+
+### Backward ablations (forest)
+
+Each switch disables one numerical safeguard of the forest backward, for ablation studies only. Unset, the library
+source is byte-identical to the default build.
+
+| variable | default | effect | changes results? |
+|---|---|---|---|
+| `DK_ABLATE_FREEZE_GEOM` | unset | `1`: the backward treats the contacts' geometry (Jacobian, distance, point, frame) as constant in the pose, so no pose gradient flows through the contacts | yes (gradients) |
+| `DK_ABLATE_PLAIN_ROUND` | unset | `1`: the replayed contact geometry drops its explicit roundings, so the compiler may contract the forward and the backward differently (replay mismatches can appear) | yes |
+| `DK_ABLATE_STALE_LH` | unset | `1`: the forward does not refactor the Newton Hessian at the final zones for the tape when the last Newton step changed a zone; the backward uses the previous factor | yes (gradients; the forward unchanged) |
+| `DK_ABLATE_REFACT_ALWAYS` | unset | `1`: the forward refactors the Newton Hessian for the tape in every substep, not only when a zone changed (measures the cost of skipping factor reuse); not with `DK_ABLATE_STALE_LH` | no (slower) |
+
+### Rollouts and XLA
+
+| variable | default | effect | changes results? |
+|---|---|---|---|
+| `DK_ROLLOUT_SEQ` (experimental) | `0` | forest rollout builds (`init(rollout=True)`): `1` runs `jax_ffi.rollout` as one kernel launch, one block per world, while the batch fits one wave; not with `DK_FOREST_FUSED=1` | no (bitwise the per-step rollout) |
+| `DK_ROLLOUT_SEQ_WARPS` (experimental) | `1` | with `DK_ROLLOUT_SEQ=1` and `DK_FOREST_LATENCY=1`: `n` warps per world (2-8); the extra warps run the capsule-box / box-box pairs' tests and narrow phase in parallel. Fewer worlds fit one wave | no |
+| `DK_ROLLOUT_SEQ_PER_SM` | `2` (`1` with `DK_FOREST_LATENCY=1`) | `DK_ROLLOUT_SEQ=1` builds: the one-launch kernel runs only while the batch has at most this many worlds per SM; `0`: up to one wave. `jax_ffi.rollout_seq_max()` gives the limit | no |
+| `DK_ROLLOUT_SEQ_MINB` | `0` | `DK_ROLLOUT_SEQ=1` builds: minimum blocks per SM of the one-launch kernel (register allocation) | no |
+| `DK_ROLLOUT_SEQ_INLINE` | `post` | `DK_ROLLOUT_SEQ=1` builds: which forward halves the one-launch kernel inlines: `post`, `pre`, `none`, `pre,post` | `pre,post`: rounding; others: no |
+| `DK_FFI_CMDBUF` (experimental) | `0` | `1`: every JAX FFI handler is declared command-buffer compatible, so XLA can record it into CUDA graphs (`docs/api.md`, "XLA command buffers") | no |
 
 ### Apple GPUs (Metal)
 
@@ -62,6 +97,24 @@ knobs. There are two kinds of `DK_*` knobs:
 | `DK_METAL_CACHE` | `~/.cache/nablaengine_metal` | where the Metal builds are kept | no |
 | `DK_METAL_FFI_SLOTS` | `40` | tape slots per pool; pools are added as a differentiable window needs them | no |
 | `DK_METAL_RUNTIME` | `0` | `1`: compile the Metal source at run time even where Xcode's offline compiler is installed (without it, always) | no |
+| `DK_METAL_PREBUILT_HOST` | `0` | `1`: use the prebuilt host library | no |
+| `DK_METAL_POST_DEVICE` | `auto` (on in every split build) | `0`: the split forward's mass matrix and factor in threadgroup memory instead of device memory | no |
+| `DK_METAL_ADJ_DEVICE` | `auto` (on above 24 dofs) | `1` / `0`: part of the adjoint's state in device memory, on / off | no |
+| `DK_METAL_ADJ_ARRAYS` | `X,Wl,Wy,AL2` where `DK_METAL_ADJ_DEVICE` is on | which adjoint arrays go to device memory | no |
+| `DK_METAL_PRE_DEVICE` | `auto` (on above 24 dofs) | `1` / `0`: the split forward's contact arrays in device memory, on / off | no |
+| `DK_METAL_POST_ROWS` | `auto` (on in every split build) | `0`: the split forward's read-only row and contact arrays in threadgroup memory instead of device memory | no |
+| `DK_METAL_WPT` | `1` | worlds per threadgroup per kernel, e.g. `pre=4,post=3` | no |
+| `DK_METAL_FFI_DEFINES` | unset | extra `NAME` or `NAME=VALUE` defines of the Metal build, separated by spaces (a `-D` prefix is accepted) | as the define |
+| `DK_METAL_SPLIT` | auto (split where the library has it) | `0`: the fused forward kernel; `1`: require the split forward | no |
+| `DK_METAL_SPLIT_ORDER` | `1` | `0`: the split forward's second kernel takes worlds in launch order instead of most constraint rows first | no |
+| `DK_METAL_CCD` | `1` | `0`: forest models with deferred convex pairs use the fused forward instead of the split one | no |
+| `DK_METAL_NEWTON_REUSE` | `1` | tree-engine models reuse the Newton factor while no row changes zone; `0`: only where the CUDA build does (33-35 dofs) | rounding |
+| `DK_METAL_CHOL` (experimental) | `0` | `1`: a threadgroup-memory Cholesky instead of the SIMD-shuffle one (slower in the measured cases); `noop`: no factorization, for timing only | `1`: rounding; `noop`: wrong results |
+| `DK_METAL_INCLUDE` | unset | extra directory searched for `prelude.metal` when Metal source is compiled at run time | no |
+| `DK_METAL_DEBUG` (debugging) | `0` | `1`: print every Metal load, compile and pipeline message to stderr | no |
+
+`DK_DEFINES` is set by the Metal build for its own source translator and replaced on every build; use
+`DK_METAL_FFI_DEFINES` instead.
 
 ### Per-architecture code generation
 
@@ -89,6 +142,8 @@ knobs. There are two kinds of `DK_*` knobs:
 | `DK_NV128_DCHOL` | `blk` | dense factor form beyond 64 dofs: `blk`, `crout` | no |
 | `DK_NV128_DCHOL_W` | `8` (<= 72 dofs), else `12` | block width (1-32) of the `blk` factor | no |
 | `DK_NV128_PRE_WPSM`, `DK_NV128_POST_WPSM` | `0` | cap on resident worlds per SM of `k_pre` / `k_post` beyond 64 dofs | no |
+| `DK_NV128_HWCOLS` (debugging) | `12` | `DK_NV128_HCHOL=sparse`: column capacity of the low-rank Hessian correction (a multiple of the columns per contact); worlds that need more take the dense factor | rounding |
+| `DK_NV128_HFORCE` (debugging) | unset | `DK_NV128_HCHOL=sparse`, timing diagnosis: force one factor path for every world: `dense`, `dense_all`, `lowrank_all`, `sparse_all`, `hp_only` (the last two are inexact) | yes (`sparse_all`, `hp_only`: wrong); others: rounding |
 
 ### Testing and tooling
 
@@ -97,6 +152,8 @@ knobs. There are two kinds of `DK_*` knobs:
 | `DK_TEST_VIRTUAL_ARCH` | unset | testing: every unit from this virtual architecture's PTX | as a front-end change |
 | `DK_TEST_FORWARD_VIRTUAL_ARCH` | unset | testing: the forward unit from this virtual architecture's PTX | as a front-end change |
 | `DK_DIGESTS` | unset | extra manifest of forward digests to compare with | no |
+| `DK_FOREST_PROFILE` | `0` | `1`: a timing build of the forest FFI library with phase cycle counters; read them with `jax_ffi.read_profile()` | timing build |
+| `DK_SBB_TAPE_READ` | `1` | checks: `0` makes a `DK_SBB_MULTI=2` backward replay the box-box collision instead of reading the tape | no |
 | `DK_SPLIT_ONLY` | unset | timing binary: run only `k_pre` (`1`) or `k_post` (`2`) | timing only |
 | `DK_TAPE_IN` | unset | internal: the adjoint binary runs on another binary's tape | n/a |
 | `CUOBJDUMP` | next to nvcc, then `PATH`, then conda | tool for SASS digests | no |
@@ -137,10 +194,13 @@ curve; `"bam"` changes the step signature (state `act`) and every result. For ve
 | `DK_INL_GRAD`, `DK_INL_MATVEC`, `DK_INL_COLLIDE`, `DK_INL_ROWSJV`, `DK_INL_COST` | see source | helper inlining | can (FMA contraction) |
 | `DKC` | `__device__` | memory space of the model arrays | performance experiment |
 | `BOX_BOX_CCD` | `1` | box-box contacts: native CCD (1) or separating-axis primitive (0) | yes |
-| `CV_DEFER`, `CVQ_PER_WORLD`, `DEFER_BOX` | model dependent, `64`, `$DK_DEFER_BOX` | forest deferred-pair collision kernel and its queue | no (`DEFER_BOX`: yes) |
+| `CV_DEFER`, `CVQ_PER_WORLD`, `DEFER_BOX` | model dependent, `$DK_CVQ_PER_WORLD`, `$DK_DEFER_BOX` | forest deferred-pair collision kernel and its queue | no (`DEFER_BOX`: yes) |
 | `CV_EXHAUSTIVE`, `CV_NO_CCD` | `1`, undefined | mesh support by exhaustive search; timing: skip CCD | can; `CV_NO_CCD`: yes |
 | `TERRAIN_SORT` | `1` (terrain builds) | sort terrain contacts by (pair, element, slot) | yes (contact order) |
 | `DK_PROFILE`, `DK_TAPE_VERIFY`, `KIN_WPB` | undefined, undefined, `4` | phase timers; debug Hessian check; kinematics worlds per block | timing / debug / no |
+
+`DK_EXT_API` and `DK_EXT_SEQ` are written only into builds with a rollout extension (`docs/api.md`, "Rollout
+extensions"): the API version (1) and whether the one-launch step exists. They are not switches.
 
 Generated from the model, not meant to be overridden: `MAXCON` (`init(max_contacts=)`), `NEFC` (192,
 `init(max_rows=)`), `KDOF` (largest contact support: up to 64 on the forest engine, beyond 32 experimental), model

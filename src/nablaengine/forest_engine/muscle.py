@@ -417,9 +417,11 @@ def _act_io(src):
     from nablaengine.g1_engine import bam_hooks as T
     a, b, n = T.ADJOINT[6]
     src = _sub(src, a, b, n)
-    for a, b in ADJ_IO:
-        src = _sub(src, a, b)
-    return src
+    from nablaengine.features import hooks
+    (a0, b0), (a1, b1) = ADJ_IO
+    j = len("  for (int i = lane; i < NU; i += 32) s.ubar[i] = 0.f;\n")
+    src = hooks.put(src, "adj.init", b0[j:len(b0) - (len(a0) - j)], hooks.rank("adj.init", "muscle.act"), 1, "muscle")
+    return hooks.put(src, "adj.output", b1[len(a1):], hooks.rank("adj.output", "muscle.act"), 1, "muscle")
 
 
 def _host_items():
@@ -431,30 +433,31 @@ def _host_items():
     store = ("  { const float* T_ = ts_base(s);  // the activation state out (forest_engine.muscle)\n"
              "    for (int i = lane; i < NMACT; i += 32) obam[(size_t)w * NMACT + i] = T_[TS_ACT + i]; }\n")
     a1 = T.HOST[1][0]
-    items[1] = (a1, a1 + load, 1)
+    items[0] = (a1, a1 + load, 1)
     a2 = T.HOST[2][0]
-    items[2] = (a2, a2 + store, 1)
+    items[1] = (a2, a2 + store, 1)
     pre = "  if (DK_PRE2W) __syncthreads(); else __syncwarp();\n#if CV_DEFER\n"
-    items[3] = (pre, "  if (DK_PRE2W) __syncthreads(); else __syncwarp();\n"
+    items[2] = (pre, "  if (DK_PRE2W) __syncthreads(); else __syncwarp();\n"
                 "  if (k == 0) {  // the activation state in, into Hand's tendon storage (forest_engine.muscle)\n"
                 "    float* T_ = ts_base(g);\n"
                 "    for (int i = lane; i < NMACT; i += 32) T_[TS_ACT + i] = bam[(size_t)w * NMACT + i];\n"
                 "    __syncwarp();\n  }\n#if CV_DEFER\n", 1)
-    items[7] = None
+    items[3] = None
     a8 = "  for (int i = lane; i < NV; i += 32) owarm[(size_t)w * NV + i] = s.qacc[i];\n  if (k == nsub - 1 && lane == 0) {\n"
-    items[8] = (a8, "  for (int i = lane; i < NV; i += 32) owarm[(size_t)w * NV + i] = s.qacc[i];\n"
+    items[4] = (a8, "  for (int i = lane; i < NV; i += 32) owarm[(size_t)w * NV + i] = s.qacc[i];\n"
                 "  if (k == nsub - 1) {  // the activation state out (forest_engine.muscle)\n"
                 "    const float* T_ = ts_base(g);\n"
                 "    for (int i = lane; i < NMACT; i += 32) obam[(size_t)w * NMACT + i] = T_[TS_ACT + i];\n"
                 "  }\n  if (k == nsub - 1 && lane == 0) {\n", 1)
-    assert sum(1 for x in items if x is not None and x[0].startswith("      k_pre<<<nw, PRE_THREADS, smem_pre, st>>>")) == 1
     return [x for x in items if x is not None]
 
 
 def host(text):
     """The forest's host.KERNEL with the activation state read by the first substep and written after the last (the
-    act / act' pointers of forest_engine.bam_hooks' host signatures)."""
+    act / act' pointers: the channel act, features.channels)."""
+    from nablaengine.features import channels
     from nablaengine.g1_engine import bam_hooks as T
+    text = channels.render(text, channels.ACT, "activation")
     return T._apply(text, _host_items(), "forest muscle host")
 
 

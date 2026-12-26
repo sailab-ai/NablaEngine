@@ -4,15 +4,15 @@ The forest engine simulates and differentiates:
 
 - joint equalities (`mjEQ_JOINT`): a gripper's mimic finger, coupled joints, a joint held at a value;
 - connect equalities (`mjEQ_CONNECT`): closed loops, four-bar linkages;
-- fixed tendons: tendon equalities (`mjEQ_TENDON`), limits, stiffness, damping, armature, tendon actuators (a
-  gripper's "split" tendon);
+- fixed tendons: tendon equalities (`mjEQ_TENDON`), limits, stiffness, damping, armature, frictionloss, tendon
+  actuators (a gripper's "split" tendon);
 - spatial tendons (experimental): site paths, pulleys, sphere and cylinder wrapping with side sites;
 - muscles and actuators with activation dynamics (experimental), on joints and tendons.
 
 There is nothing to switch on: load the model and call `init(model=m, ...)`. Models without these features build the
 same code as before. The G1 engine supports none of them (capability code H25).
 
-Not supported: weld and flex equalities, tendon frictionloss, armature on spatial tendons, per-world toggling of
+Not supported: weld and flex equalities, armature on spatial tendons, per-world toggling of
 `eq_active`, per-world equality or tendon parameters.
 
 ## Converting a model
@@ -48,6 +48,44 @@ Menagerie scenes this makes reachable include `agilex_piper`, `arx_l5`, `i2rt_ya
 Measured (gripper scenes holding a box, one substep): robot qvel against MuJoCo Warp, median relative error below
 4e-7; gradients against float64 MuJoCo C, median 2e-7 to 1.3e-6.
 
+### Fixed-ratio mimic joints (`mimic`)
+
+A coupled joint written as a joint equality with a fixed ratio, e.g. a finger's distal joint following its proximal
+joint,
+
+```xml
+<equality><joint joint1="index_2" joint2="index_1" polycoef="0 1.0843 0 0 0"/></equality>
+```
+
+is a soft constraint row in MuJoCo. With
+
+```python
+info = jax_ffi.init(model=m, foot_pairs=fp, params=PhysicsParams(mimic=True))   # also torch_ffi.init
+```
+
+the forest engine treats each such equality as an exact coupling of the two dofs instead: q1 = q1_0 + c0 + c1 (q2 -
+q2_0) (q_0: `qpos0`), the follower's velocity and acceleration c1 times the leader's. The equality's row is gone and
+the dynamics are solved in the reduced coordinates; chains of couplings resolve to the root leader. Default: off;
+with it off the generated code is unchanged.
+
+- Which equalities: every active joint equality with a second joint and polycoef (c0, c1, 0, 0, 0), between two hinge
+  or slide joints of one chain, the leader up the follower's chain. Other equalities stay rows. A model with none is
+  refused.
+- State: the step replaces the follower entries of its input `qpos` / `qvel` (and the warm start) by the coupled
+  values. `nablaengine.forest_engine.mimic.project(m, qpos, qvel)` does the same for NumPy states. The follower
+  entries of the input cotangents are zero; their effect is in the leader's.
+- The follower's limit, damping, armature and frictionloss act through the coupling; an actuator on a follower acts
+  on the reduced dof.
+- Results differ from the equality rows' by the rows' softness. Not faster: the factors keep the full dof count.
+- Not with: the G1 engine, Metal, the sparse Newton factor beyond 64 dofs (`DK_NV128_HCHOL=sparse`), noslip, the
+  exact constraint diagonal, `contact_grad`, `contact_surrogate`, forward-only rollouts, the fused forward, the
+  latency mode, `DK_CONTACT_REFRESH` > 1 and `DK_FOREST_TREE_CHOL`.
+
+Measured against a reduced-coordinate reference on MuJoCo C (MuJoCo has no such mode;
+`scripts/forest/mimic_check.py`), a G1 with two Inspire hands (12 couplings): per-world qvel median error 1.3e-5,
+VJP against the reference's central differences 7.5e-5 (relative). V100, 2048 worlds, 4 substeps, forward / forward +
+backward: 16.1 / 22.1 ms without, 17.9 / 23.3 ms with.
+
 ## Connect equalities
 
 Three rows (x, y, z) per active connect between two bodies or two sites; body 2 may be the world. The forward follows
@@ -72,6 +110,8 @@ A fixed tendon has the length L = sum_i c_i q_i over hinge / slide joints.
   explicit under Euler).
 - **Armature and implicit damping** are added on M's sparsity pattern, as MuJoCo C does.
 - **Actuators**: fixed gain with an affine or no bias, gear folded by the converter, symmetric forcerange.
+- **Frictionloss**: one row per tendon with `frictionloss` > 0, with the tendon's `solreffriction` /
+  `solimpfriction`, as MuJoCo; on fixed and spatial tendons, forward and adjoint.
 
 Limits (H25t, T5): at most 16 limited tendons; margin >= 0; an actuator on a fixed tendon needs a support dof without a
 joint actuator, gear 1 after conversion, a symmetric forcerange, no tendon actfrcrange and no actuatorfrcrange on a
@@ -79,7 +119,8 @@ joint the tendon spans. The `DK_CLAMP_IMPLICIT=2` / `DK_ADJ_CLAMP_KV=2` switches
 Torque-speed limits (`nablaengine.motor`) act on joint actuators and compose with tendon actuators.
 
 Measured (tendon scenes without contacts): gradients against float64 MuJoCo C over 16 substeps, median relative error
-2e-7 to 6e-6.
+2e-7 to 6e-6. With tendon frictionloss (arms and fingers with coupling tendons, spatial scenes): qvel against MuJoCo
+Warp, median relative error 2e-9 to 1.9e-6; gradients against float64 MuJoCo C, median 1.5e-7 to 3.4e-5.
 
 ## Spatial tendons (experimental)
 
@@ -139,7 +180,8 @@ float64 MuJoCo C, median relative error 3e-7 to 4e-5.
 - `scripts/eq/eq_check.py`: joint equalities, forward and gradients.
 - `scripts/eq/connect_check.py`, `scripts/eq/connect_grad.py`: connect equalities and tendon models, forward, rows and
   gradients.
-- `scripts/eq/tendon_check.py`: fixed tendons, forward and rows.
+- `scripts/eq/tendon_check.py`: fixed tendons (also with frictionloss), forward and rows.
+- `scripts/forest/mimic_check.py`: fixed-ratio mimic joints.
 - `scripts/forest/spatial_check.py`: spatial tendons.
 - `scripts/forest/muscle_check.py`: muscles and activation dynamics.
 

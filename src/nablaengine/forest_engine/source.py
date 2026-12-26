@@ -47,6 +47,7 @@ def const_layout(m):
 
 
 MAX_ANC = 40
+MAX_ANC_DEEP = 128
 ANC_UNROLLED = 16
 
 
@@ -64,9 +65,19 @@ def hinge_ancestors(m):
 
 
 def anc_width(m):
-    """c_anc's entries per body: 12 (the G1's layout), 16 for 13-16 hinge ancestors per body, MAX_ANC beyond."""
+    """c_anc's entries per body: 12 (the G1's layout), 16 for 13-16 hinge ancestors per body, MAX_ANC for 17 .. 40;
+    beyond, 1 (unused: the mass matrix's rows walk c_parent, anc_walk)."""
     na = max((len(a) for a in hinge_ancestors(m)), default=0)
+    if na > MAX_ANC:
+        return 1
     return 12 if na <= 12 else ANC_UNROLLED if na <= ANC_UNROLLED else MAX_ANC
+
+
+def anc_walk(m):
+    """More than MAX_ANC hinge / slide ancestors on some body (deep chains): the mass matrix's rows walk the parents
+    (c_parent, a table of one entry per body) in place of c_anc's table, whose divergent reads per lane outgrow the
+    constant cache at that width (the same entries, the same arithmetic, the same order: nearest ancestor first)."""
+    return max((len(a) for a in hinge_ancestors(m)), default=0) > MAX_ANC
 
 
 def anc_hooks(m):
@@ -78,7 +89,7 @@ def anc_hooks(m):
     if w == 12:
         return ()
     decl = ("    c_anc[NB * 12];\n", f"    c_anc[NB * {w}];  // (source.anc_hooks: {w} hinge ancestors per body)\n", 1)
-    if w <= ANC_UNROLLED:
+    if w <= ANC_UNROLLED and not anc_walk(m):
         return (decl,
                 ("    int j = c_dadr[b], na = c_nanc[b], ad[12];\n    float Jb[10], aw[12][3], av[12][3];\n",
                  f"    int j = c_dadr[b], na = c_nanc[b], ad[{w}];  // (source.anc_hooks)\n"
@@ -89,20 +100,30 @@ def anc_hooks(m):
                  f"      if (a < na) {{\n        int k = c_anc[{w} * b + a];\n", 1),
                 ("    for (int a = 0; a < 12; a++)\n      if (a < na) s.M[TRI(j, ad[a])]",
                  f"    for (int a = 0; a < {w}; a++)\n      if (a < na) s.M[TRI(j, ad[a])]", 1))
+    if anc_walk(m):
+        decl = ("    c_anc[NB * 12];\n", "    c_anc[NB * 1];  // (source.anc_hooks: unused, the parent walk below)\n", 1)
+        loop = ("#pragma unroll 1\n    for (int k = c_parent[b]; k >= 1; k = c_parent[k]) {  // (source.anc_hooks: more "
+                f"than {MAX_ANC} hinge ancestors: the parent walk)\n"
+                "      if (JT_OF(k) == JFREE) continue;\n"
+                "      const float aw[3] = {s.W[k][0], s.W[k][1], s.W[k][2]}, av[3] = {s.V[k][0], s.V[k][1], s.V[k][2]};\n"
+                "      s.M[TRI(j, c_dadr[k])] = dot3(aw, n) + dot3(av, f);\n    }\n")
+        head = ("    int j = c_dadr[b];  // (source.anc_hooks: the ancestors one at a time below)\n"
+                "    float Jb[10];\n")
+    else:
+        loop = ("#pragma unroll 1\n    for (int a = 0; a < na; a++) {  // (source.anc_hooks: more than "
+                f"{ANC_UNROLLED} hinge ancestors)\n"
+                f"      const int k = c_anc[{w} * b + a];\n"
+                "      const float aw[3] = {s.W[k][0], s.W[k][1], s.W[k][2]}, av[3] = {s.V[k][0], s.V[k][1], s.V[k][2]};\n"
+                "      s.M[TRI(j, c_dadr[k])] = dot3(aw, n) + dot3(av, f);\n    }\n")
+        head = ("    int j = c_dadr[b], na = c_nanc[b];  // (source.anc_hooks: the ancestors one at a time below)\n"
+                "    float Jb[10];\n")
     return (decl,
-            ("    int j = c_dadr[b], na = c_nanc[b], ad[12];\n    float Jb[10], aw[12][3], av[12][3];\n",
-             "    int j = c_dadr[b], na = c_nanc[b];  // (source.anc_hooks: the ancestors one at a time below)\n"
-             "    float Jb[10];\n", 1),
+            ("    int j = c_dadr[b], na = c_nanc[b], ad[12];\n    float Jb[10], aw[12][3], av[12][3];\n", head, 1),
             ("#pragma unroll\n    for (int a = 0; a < 12; a++)  // the hinge ancestors' motion subspaces, all loaded before the "
              "first store\n      if (a < na) {\n        int k = c_anc[12 * b + a];\n        ad[a] = c_dadr[k];\n"
              "        for (int t = 0; t < 3; t++) { aw[a][t] = s.W[k][t]; av[a][t] = s.V[k][t]; }\n      }\n", "", 1),
             ("#pragma unroll\n    for (int a = 0; a < 12; a++)\n      if (a < na) s.M[TRI(j, ad[a])] = dot3(aw[a], n) + "
-             "dot3(av[a], f);\n",
-             "#pragma unroll 1\n    for (int a = 0; a < na; a++) {  // (source.anc_hooks: more than "
-             f"{ANC_UNROLLED} hinge ancestors)\n"
-             f"      const int k = c_anc[{w} * b + a];\n"
-             "      const float aw[3] = {s.W[k][0], s.W[k][1], s.W[k][2]}, av[3] = {s.V[k][0], s.V[k][1], s.V[k][2]};\n"
-             "      s.M[TRI(j, c_dadr[k])] = dot3(aw, n) + dot3(av, f);\n    }\n", 1))
+             "dot3(av[a], f);\n", loop, 1))
 
 
 COM_BODY = None
@@ -206,8 +227,10 @@ def constants(m, com_body=None):
             if jtype[k] != JFREE:
                 lst.append(k)
             k = m.body_parentid[k]
-        assert len(lst) <= MAX_ANC
-        anc[b, :len(lst)], nanc[b] = lst, len(lst)
+        nanc[b] = len(lst)
+        if not anc_walk(m):
+            assert len(lst) <= anc.shape[1]
+            anc[b, :len(lst)] = lst
     from nablaengine.forest_engine import muscle as _muscle
     kp, kq, kv, frclim, afrc = np.zeros(m.nv), np.zeros(m.nv), np.zeros(m.nv), np.full(m.nv, 1e30), np.full(m.nv, 1e30)
     act, ctrlr = np.full(m.nv, -1.0), np.tile([-1e30, 1e30], (m.nv, 1))

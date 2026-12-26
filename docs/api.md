@@ -23,7 +23,7 @@ functions have the same names, arguments and results (see "PyTorch" below).
 info = jax_ffi.init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=None, params=None,
                     max_contacts=None, max_rows=None, motor_limits=None, contact_forces=False, actuator=None,
                     contact_surrogate=False, foot_wrench=None, contact_frame=False, contact_grad=False,
-                    noslip_pairs=None, foot_normal=False, capacity_diag=False)
+                    noslip_pairs=None, foot_normal=False, capacity_diag=False, rollout=False)
 ```
 
 Loads (or builds) the library for a model and registers the FFI targets. Idempotent, and called implicitly by every
@@ -34,7 +34,11 @@ traced call. One library per process.
   else the copy packaged with the wheel) are used.
 - `com_body`: the body that takes the per-world COM offset `com` (default `torso_link` on a G1-class model; the forest
   engine has no default for other models).
-- The other arguments are build options described in the sections below (`terrain`: `docs/terrain.md`).
+- The other arguments are build options described in the sections below (`terrain`: `docs/terrain.md`; `rollout`:
+  "Forward-only rollouts").
+- Every entry point checks the combination of build options, engine, backend and model against one compatibility
+  table before it builds (`nablaengine.compat`); an unsupported combination raises with the reason. The table:
+  `docs/compatibility.md`.
 
 The returned dict holds the library path and cache key, `arch`, `arch_flags`, `engine`, `forward` (`"split"`, or
 `"fused"` with `DK_FOREST_FUSED=1`), `adj_stage`, `com_body`, `com_layout` (`{name: (offset, width)}` of the `com`
@@ -78,7 +82,8 @@ outs, pull = jax.vjp(lambda q, v, u: jax_ffi.step(q, v, warm, u, friction, com)[
 g_qpos, g_qvel, g_ctrl = pull((cot_qpos, cot_qvel))
 ```
 
-`iterations` is the number of Newton iterations per substep; `substeps` the substeps per control step. The gradient
+`iterations` is the number of Newton iterations per substep (`"model"`: the model's `opt.iterations`); `substeps` the
+substeps per control step. The gradient
 options are below; they change only the backward, so one forward and tape serve every gradient variant.
 
 ## `forward` and `backward`
@@ -95,6 +100,95 @@ The same computation without `custom_vjp` (traceable). `info` is (B, 4) int32 pe
 last substep, contacts, constraint rows, unsupported/overflow bits. `binfo` (B,) int32 holds the adjoint's flags,
 or-ed with `NONFINITE_* << NONFINITE_SHIFT` where a gradient or incoming cotangent is NaN / inf. `clamp_kv=2` needs
 the step's `ctrl`. `backward` never applies `grad_decay`.
+
+## Forward-only rollouts
+
+```python
+info = jax_ffi.init(model=m, foot_pairs=[], rollout=True)             # forest engine; also torch_ffi.init
+qs, vs, warm_H = jax_ffi.rollout(qpos, qvel, warm, ctrl_seq, friction, com, *, iterations=None, substeps=4,
+                                 kinematics=False, info=False, parent=None, bodies=None)
+# ctrl_seq (H, B, nu) -> qs (H, B, nq), vs (H, B, nv): the state after every control step; warm_H (B, nv)
+```
+
+H control steps of B worlds in one call, for sampling planners (MPPI and similar) that evaluate many short rollouts.
+The results are bitwise those of H sequential `step` calls with the same forward mode. There is no tape and no
+gradient: differentiating through `rollout` fails.
+
+- Split forward (default): one FFI handler enqueues the kernels of all H steps, with no XLA loop around them.
+- `DK_FOREST_FUSED=1`: the whole rollout is one kernel launch.
+- `DK_ROLLOUT_SEQ=1` (experimental): the whole rollout is one kernel launch on the split forward, one block per world,
+  so no substep waits for the batch's slowest world. Used while the batch fits one wave of the GPU
+  (`jax_ffi.rollout_seq_max()`); larger batches take the per-step launches. Bitwise the per-step rollout. Not with
+  `DK_FOREST_FUSED=1`. `DK_ROLLOUT_SEQ_WARPS` gives each world more warps (`docs/configuration.md`).
+
+Options:
+
+| option | meaning |
+|---|---|
+| `iterations`, `substeps` | as `step`'s; `friction` and `com` stay the same over the rollout |
+| `kinematics=True` | also the kinematics outputs of every step's state, (H, B, ...) each |
+| `bodies=[...]` | with `kinematics=True`: keep only these body ids in `xpos`, `xquat`, `cvel`, `subtree_com` |
+| `parent` | (B,) int32: world i starts from row `parent[i]` of `qpos`, `qvel`, `warm`, `friction` and `com`, which then have S rows each; bitwise a gather of those rows followed by the rollout (resampling, one start for every world) |
+| `info=True` | also the forward info per step, (H, B, 4) int32, as `forward`'s |
+
+`torch_ffi.rollout(qpos, qvel, warm, ctrl_seq, friction, com, *, iterations=None, substeps=4, info=False)` is the
+PyTorch form (no autograd; no `kinematics`, `parent` or `bodies`). The diagnostics count a rollout as one forward
+call of H x B worlds. No contact table is returned. A library built without `rollout=True` is unchanged.
+
+Not available (`ValueError`): the G1 engine (route the model with `engines.prefer_forest(m)`), actuator states (BAM,
+activations), the contact-force options, `capacity_diag` and fixed-ratio mimic joints.
+
+```python
+# MPPI-style: 64 noisy control sequences from one start state
+ctrl_seq = u_nominal[:, None, :] + sigma * jax.random.normal(key, (H, 64, m.nu))
+parent = jnp.zeros(64, jnp.int32)
+qs, vs, _ = jax_ffi.rollout(q0[None], v0[None], w0[None], ctrl_seq, fr0[None], com0[None], parent=parent)
+```
+
+### Rollout extensions (experimental)
+
+An application can build its own CUDA code (an in-kernel cost, a resampling step) into the rollout library without
+patching the engine. Pass an extension object as `jax_ffi.init(..., rollout=ext)`. It provides:
+
+| method | returns |
+|---|---|
+| `key()` | a string that identifies its source |
+| `device_source(ctx)` | CUDA inserted next to the rollout kernels |
+| `host_source(ctx)` | host code (launches, `extern "C"` entry points) |
+| `ffi_source(ctx)` | XLA FFI handlers that call the entry points |
+| `handlers()` | `[(kind, symbol), ...]`, the handlers to register |
+
+`ctx` (`nablaengine.rollout_ext.ExtContext`) has `prefix` (the symbol prefix for entry points), `seq` (whether the
+one-launch API is present), `model`, `com_words` and `api`. The library's cache key hashes the whole source, so an
+engine change rebuilds the extension.
+
+The API is versioned: `DK_EXT_API` in CUDA and `jax_ffi.build_info()["ext_api"]` (currently 1). Guard your code with
+`#if DK_EXT_API != 1` / `#error` so a layout change fails at build time. Its main parts:
+
+- `dk_ext_seq_step(...)` (device, `DK_ROLLOUT_SEQ=1` builds): one control step of one world by its whole block,
+  bitwise a step of `jax_ffi.rollout`. State lives only in global rows between calls, so your code may use shared
+  memory and registers freely between steps.
+- `dk_forward_split(...)` (host): one control step of all worlds as kernel launches, for any batch size.
+- `dk_ext_rollout_work_bytes`, `dk_ext_rollout_parts`, `dk_ext_resident`: scratch memory and the one-wave limit.
+- Python: `jax_ffi.ext_call(kind, out_structs, B)`, `jax_ffi.build_info()`, `jax_ffi.ext_symbol(name)`,
+  `jax_ffi.resolve_iterations(it)`, `jax_ffi.check_shape(name, x, shape)`.
+
+The full list is in the docstring of `nablaengine.rollout_ext`. `scripts/ext_hook_check.py` is a reference extension
+(the per-step sum of qvel squared) and checks that its states are bitwise `jax_ffi.rollout`'s.
+
+### XLA command buffers (experimental)
+
+XLA can record a jitted function's GPU work into CUDA graphs, but only for FFI handlers that declare themselves
+command-buffer compatible. A library built with `DK_FFI_CMDBUF=1` does. To record a whole `lax.scan` over `step`, or
+its gradient, as one graph, also set
+
+```bash
+XLA_FLAGS="--xla_gpu_enable_command_buffer=+WHILE --xla_gpu_enable_dynamic_slice_fusion=false"
+```
+
+Results are bitwise those of the default build, and calls through `jax_ffi` need no change. Measured on a V100 (a
+25-step scan, G1, 10 iterations): no gain, 0.605 / 0.712 / 0.788 ms per control step at 1 / 16 / 64 worlds by default
+and 0.615 / 0.722 / 0.800 ms as one graph; the kernels take nearly all of the time at these batch sizes.
 
 ## Gradient options
 
@@ -206,6 +300,44 @@ pair ids to geoms. The tangents follow MuJoCo's frame convention (plane-capsule 
 Limits: forward only on the G1 engine; condim-4 torsional moments in `foot_moment` are not validated. Measured
 against float64 MuJoCo C on G1 states: per-contact force median relative error 4.7e-6.
 
+### Who touches what (`contact_ids`)
+
+`contact_table` also returns, per contact (same leading shape as `pair`; -1 on invalid rows):
+
+| key | meaning |
+|---|---|
+| `geom` | (..., 2) the pair's two geoms; `force` is the force on `geom[..., 1]` (-1: the terrain side of a terrain contact) |
+| `body` | (..., 2) their bodies |
+| `robot_geom` | the geom on the robot's side, -1 where neither is (an object on the floor) |
+| `other_geom` | the other geom |
+| `target` | what is touched, in one code space (below) |
+
+The robot is every body except the world body and the bodies that carry object-pool geoms.
+
+| `target` | meaning |
+|---|---|
+| -1 | a model geom that is neither terrain nor a pool slot (the floor, another robot geom); see `other_geom` |
+| `0 <= t < nbox` | terrain box `t` |
+| `nbox <= t < terrain.OBJ_E0` | heightfield element `t - nbox` |
+| `terrain.OBJ_E0 + k` | object slot `k` (`TerrainConfig(objects=)`) |
+| `contact_ids.POOL_E0 + k` | object-pool slot `k` ("Object pool" below) |
+
+The codes come from a per-pair table that `init` builds (`info["contact_ids"]`); they cost nothing on the GPU.
+
+`contact_ids.contact_matrix(table, rows, cols, ngeom)` sums the normal force per (row, column): `rows` is a list of
+robot-geom id lists (one body part each), `cols` a list of `target` lists. It returns (B, len(rows), len(cols)); a
+`"substeps"` table is averaged over the substeps. `contact_ids.pad_forces(table, pads, ngeom, rot=None)` sums the
+contact force vector per pad (a list of geom ids): (B, npad, 3) in world coordinates, or in each pad's frame with
+`rot` (B, npad, 3, 3). Both are differentiable in `contact_grad` builds.
+
+```python
+from nablaengine import contact_ids, terrain
+c = jax_ffi.contact_table(con)                       # init(contact_forces="substeps")
+parts = [[g for g in range(m.ngeom) if m.geom_bodyid[g] in ids] for ids in body_groups]
+cols = [[terrain.OBJ_E0 + k] for k in range(nslot)] + [[contact_ids.POOL_E0 + k] for k in range(npool)]
+F = contact_ids.contact_matrix(c, parts, cols, m.ngeom)   # (B, nparts, nslot + npool)
+```
+
 ### Gradients of the contact output (`contact_grad`, forest engine)
 
 ```python
@@ -234,12 +366,13 @@ The library keeps exact integer counters per GPU, added to by every call (also i
 `fwd_calls`, `fwd_worlds`, `fwd_unsupported_worlds`, `fwd_iteration_limit_worlds`, `tape_records`, `refact_records`,
 `nonconv_records`, `singular_records`, `bwd_calls`, `bwd_rows`, `nonfinite_rows`, `nonfinite_qpos_rows`,
 `nonfinite_qvel_rows`, `nonfinite_ctrl_rows`, `nonfinite_cotangent_rows`, `replay_mismatch_worlds`,
-`fwd_contact_overflow_worlds`, `fwd_row_overflow_worlds`.
+`fwd_contact_overflow_worlds`, `fwd_row_overflow_worlds`, `fwd_nonfinite_worlds` (worlds whose output
+`qpos'` or `qvel'` has a NaN / inf; the fused rollout counts every step's state).
 
 | call | where | returns |
 |---|---|---|
 | `read_diagnostics(reset=True)` | outside jit (host sync) | `{name: int}` since the last reset |
-| `diagnostics(*deps, reset=True)` | inside jit, after `deps` | (18, 2) uint32; `decode_diagnostics(arr)` -> `{name: int}` |
+| `diagnostics(*deps, reset=True)` | inside jit, after `deps` | (19, 2) uint32; `decode_diagnostics(arr)` -> `{name: int}` |
 | `last_forward(nworld=None)` | outside jit | last forward's `worlds`, `contacts`, `contacts_max`, `rows_max` |
 | `launch_info(device=0)` | outside jit | adjoint kernel launch per variant: shared memory, worlds per SM |
 
@@ -254,6 +387,18 @@ A world beyond its capacity drops the extra contacts / rows, so its step is not 
 `forward()`'s `info[:, 3]` (`OVERFLOW_CONTACTS = 4`, `OVERFLOW_ROWS = 16`) and counted in
 `fwd_contact_overflow_worlds` / `fwd_row_overflow_worlds`. `set_overflow_warnings(True)` (or `DK_OVERFLOW_WARN=1`)
 makes the diagnostics readers warn when these are non-zero. Mask or reset flagged worlds.
+
+**Newton convergence.** A Newton solve that runs out of `iterations` before the model's `opt.tolerance` holds is
+flagged on the tape (`nonconv_records`). Contact-rich scenes need more iterations than a walking robot. The first step
+function of each model, `iterations` and `substeps` runs a short probe once (25 steps of 64 perturbed worlds from the
+model's first keyframe or `qpos0`; about 0.5 s, nothing per step) and issues a
+`nablaengine.convergence.NonConvergenceWarning` if more than 5% of its world-steps did not converge. Turn it off with
+`DK_WARN_NONCONV=0`; set the share with `DK_WARN_NONCONV_THRESHOLD`. To check the states of a run:
+
+```python
+s = jax_ffi.check_convergence(qpos, qvel, warm, ctrl, friction, com, iterations=5)   # torch_ffi likewise
+# s["nonconv"]: share of world-steps not converged; s["exceeds"]: above the threshold
+```
 
 ### Capacity diagnostics (`capacity_diag`, forest engine; experimental)
 
@@ -283,7 +428,11 @@ phys.diagnostics()    # read_diagnostics()
 A batched physics object with MuJoCo Warp's capacity names (`nconmax`, `njmax`: 64 and 192 by default). By default
 the constants come from the fixtures and `mjm` must be the same model; with `use_model=True` they come from `mjm`, on
 either engine (`torso_id`: the COM-offset body's id, -1 for none). Other keyword options of a MuJoCo Warp based physics
-object are accepted and ignored.
+object are accepted and ignored. `step`, `make_step` and `EnginePhysics` run 10 Newton iterations unless `iterations=` is passed, whatever the model's `opt.iterations` says (mjlab's G1 model file has 5; the G1's paper and benchmark configuration uses 10); `iterations="model"` runs the model's `opt.iterations` (MuJoCo / MuJoCo Warp semantics). When the model's value differs from the 10 used, a `SolverSettingWarning` says so once. `.solver` holds the effective settings; `init()`'s info records the model's `opt_iterations` and `tolerance`.
+
+This is a change in 1.1.0: `EnginePhysics` used to take the model's `opt.iterations`. Code that set
+`m.opt.iterations` to choose the iteration count must now pass `iterations=` (or `iterations="model"`, the previous
+behaviour, bitwise).
 
 ## Per-world physics parameters
 
@@ -310,6 +459,11 @@ Domain randomization and system identification beyond `friction` and `com`. Choo
 | `foot_offset` | 4 | forest only: support offset under each foot (experimental) |
 | `actuator_kp` | nu | forest only: position gain of each actuator (`PhysicsParams(..., nu=m.nu)`) |
 | `actuator_kv` | nu | forest only: velocity gain of each actuator (`PhysicsParams(..., nu=m.nu)`) |
+| `material_solref` | 2 | forest only: solref of every contact of the `material_geoms` (below, "Contact material per world") |
+| `material_solref_scale` | 1 | forest only: a factor on each of those contacts' own solref; not with `material_solref` |
+| `material_solimp` | 4 | forest only: their solimp (dmin, dmax, width, midpoint) |
+| `material_friction` | 3 | forest only: their friction (sliding, torsional, rolling; rolling is not read) |
+| `object_pool` | 11 per slot | forest only: size, pose and on flag of each geom of an object pool (below, "Object pool") |
 
 ```python
 phys = jax_ffi.EnginePhysics(mjm, nworld, foot_pairs, torso_id,
@@ -330,9 +484,7 @@ Notes per field:
 
 - **Mass and inertia fields** act as MuJoCo with `body_mass` / `body_inertia` changed without `mj_setConst`: the
   constraints' `invweight0` stays the model's unless `invweight0="per_world"` (below).
-- **`object_size`**: `PhysicsParams(("object_size", ...), size_geom="box_collision", object_size_max=(0.24, 0.23,
-  0.26))`. `size_geom` defaults to `com_body`'s single box collision geom; `object_size_max` (required) bounds every
-  world (`pack` raises above it). The size is an input with no gradient. Not with a terrain the object touches.
+- **`object_size`**: see "Object size" below.
 - **`gravity`, `xfrc`**: `PhysicsParams(("gravity", "xfrc"), xfrc_bodies=("torso_link", "box"))`. Gravity replaces
   `opt.gravity` (an accelerating support is equivalent to gravity g - a). Each `xfrc` body takes f and t in the world
   frame and the force point p in the body frame, applied each substep as `mj_applyFT`; `defaults` puts p at the COM.
@@ -380,7 +532,92 @@ Notes per field:
   com = jnp.asarray(np.concatenate([com_offset, P.pack(m.nv, dof_frictionloss=F)], 1))
   ```
 
+`PhysicsParams` also takes two switches that need no fields and add no `com` words, both forest engine only and off
+by default: `diagexact=True` (MuJoCo's exact constraint diagonal, `docs/engines.md`, "Exact constraint diagonal") and
+`mimic=True` (fixed-ratio joint equalities as exact couplings, `docs/equality.md`, "Fixed-ratio mimic joints").
+
 The G1 engine raises `ValueError` for every forest-only field; route a G1-class model with `engines.prefer_forest(m)`.
+
+### Object size
+
+```python
+P = PhysicsParams(("object_size", "torso_mass", "torso_inertia"), size_geom="box_collision",
+                  object_size_max=(0.24, 0.23, 0.26))   # the largest half-extents of any world (required)
+com = np.concatenate([com_offset, P.pack(m.nv, object_size=sizes, torso_mass=mass, torso_inertia=inertia)], 1)
+```
+
+The half-extents of one box geom per world. `size_geom` defaults to `com_body`'s single box collision geom;
+`object_size_max` bounds every world (`pack` raises above it). The size changes only the geometry, as MuJoCo with
+`geom_size` changed; set mass and inertia with the torso fields. Not with a terrain the object touches, and not with
+the elliptic cone.
+
+Gradient: the three `object_size` columns of `g_params` are the derivative with respect to the half-extents (mass and
+inertia held) through the box's contacts with planes. Its other contacts (with spheres, capsules, boxes, meshes,
+cylinders, ellipsoids) add nothing to them. Measured against float64 MuJoCo C central differences on a box resting,
+sliding, on an edge and tumbling on a plane: median relative error 1.6e-6 to 4.1e-6, p90 at most 3.2e-5
+(`scripts/forest/object_size_grad_check.py`).
+
+### Object pool
+
+One free body carries a fixed set of box, capsule and sphere geoms (the slots), and each world sets every slot's size,
+local pose and whether it collides. One build then holds objects of different shapes, each made of up to k
+primitives.
+
+```python
+P = PhysicsParams(("object_pool", "body_inertial"),
+                  pool_geoms=("p0", "p1", "p2", "p3", "p4", "p5", "c0", "c1"),   # the slots, in this order
+                  pool_size_max=[(0.4, 0.4, 0.4)] * 6 + [(0.06, 0.8, 0.0)] * 2,    # per slot the largest size
+                  pool_reach=[0.9] * 8,                                       # per slot max |pos| + bounding radius
+                  inertial_bodies=("obj",), invweight0="per_world_mass")
+info = jax_ffi.init(model=m, foot_pairs=fp, com_body="obj", params=P)
+slots = np.zeros((B, 8, 11), np.float32)   # per world and slot: size (3), pos (3), quat (4, w x y z), on (1)
+com = np.concatenate([com_offset, P.pack(m.nv, object_pool=slots, body_inertial=inertial)], 1)
+```
+
+- `pool_geoms`: boxes, capsules or spheres on one free body (free joint, parent the world, no child bodies),
+  consecutive in the model. Their contact pairs are the model's, so the contact capacity is that of the full pool.
+- A slot's 11 words: the size (box: half-extents; capsule: radius, half-length, unused; sphere: radius, unused,
+  unused), position and quaternion in the body frame, and the on flag (1 collides, 0 collides with nothing).
+- `pool_size_max`, `pool_reach`: per slot the largest size and the largest |pos| + bounding radius of any world. They
+  also give the slot's type. `pack` checks the slots that are on against them and normalizes the quaternions.
+- Mass and inertia are the body's: set them per world with `body_inertial` (and `invweight0="per_world_mass"` for the
+  contacts' inverse weights). `material_friction` on the pool geoms sets their friction per world.
+- No gradient with respect to the slots (their `g_params` columns are zero); the other gradients use each world's
+  geometry.
+- Distance queries, ray sensors and terrain builds see each world's pool. In the contact readout a pool slot is
+  `target = contact_ids.POOL_E0 + k`.
+- Not with the collision mid-phase, contact margins on the pool's pairs, `contact_surrogate`, noslip, terrain
+  materials, sand, moving or material object slots, the native heightfield mode, Metal, or the G1 engine. A pool
+  geom cannot be `object_size`'s geom or a sole geom.
+- Builds without the field are bitwise unchanged.
+
+Checked against per-object models (each object a plain model of its primitives, 53 objects): forward, contact
+tables and VJPs bitwise equal for 52, the last within float32 rounding. V100, 2048 worlds, one control step of a G1
+scene with an object pool: 9.0 ms forward, 13.4 ms forward + backward.
+
+### Contact material per world
+
+```python
+P = PhysicsParams(("material_solref", "material_solimp", "material_friction"), material_geoms=("cube",))
+info = jax_ffi.init(model=m, foot_pairs=fp, params=P)
+d = P.defaults(m, fp)                       # the first material pair's values
+fr = d["material_friction"] * rng.uniform(0.5, 1.5, (B, 1))
+com = np.concatenate([com_offset, P.pack(m.nv, material_solref=sr, material_solimp=si, material_friction=fr)], 1)
+```
+
+Every contact of a pair with a `material_geoms` geom on either side takes the world's values in place of its own
+(not mixed with the other geom's). In MuJoCo terms, a world equals the model with the material geoms' `geom_solref`,
+`geom_solimp` and `geom_friction` set to the values and a `geom_priority` above every geom they touch.
+
+- `material_solref`: standard or direct form, as `foot_solref`. `material_solimp`: dmin, dmax, width, midpoint.
+  `material_friction`: sliding, torsional, rolling (rolling is not read).
+- `material_solref_scale` (s > 0, default 1) scales each material contact's own solref instead of replacing it, for
+  contacts whose solrefs differ: direct form, both entries times s (stiffer for s > 1); standard form, the time
+  constant times s (softer for s > 1). s = 1 is bitwise the build without it. Not together with `material_solref`.
+- Pyramidal and elliptic cones, condim 1, 3 and 4. Exact gradients for every field, also through the contact output
+  with `contact_grad=True`.
+- Not with a pair that is also a foot pair, `foot_torsional`, terrain builds, noslip, `contact_surrogate`, BAM,
+  Metal, or the G1 engine.
 
 ### Foot offsets, foot normal force and sand (forest engine; experimental)
 
@@ -453,7 +690,8 @@ among planes, spheres, capsules, boxes, cylinders and convex meshes (with exact 
 cone, implicitfast. The forest engine also takes several trees, hinge and slide roots, motors and Euler; see
 `docs/engines.md` for its scope, including these experimental features:
 
-- models with 65-128 dofs or more than 64 bodies (experimental);
+- models with 65-128 dofs or more than 64 bodies (experimental), and up to 128 hinge / slide ancestors per body;
+- fluid forces (`docs/engines.md`);
 - contact supports beyond 32 dofs (experimental);
 - convex-pair margins (experimental);
 - spatial tendons and muscles / activation dynamics (experimental; `docs/equality.md`).

@@ -114,6 +114,8 @@ own codes by `capability.require` and by `jax_ffi.init(model=...)`, before anyth
   PTX, SASS, resource usage and host code. No GPU needed; L1 / L2 need a manifest entry for the local toolchain (nvcc,
   host compiler, ptxas, cuobjdump; `$CUOBJDUMP` must name a cuobjdump that knows sm_120). The default mode passes a
   unit at the first identical level that can clear its L0 difference; `--full` requires every level identical.
+- `scripts/identity_gate.py --engine forest`: the same gate for the forest engine. Its manifest is not included;
+  see "Forest identity gate" below.
 - `scripts/engine_check.py`: the smooth dynamics (mass matrix, bias forces) against MuJoCo C.
 - `scripts/make_mjw_reference.py`: regenerates a MuJoCo Warp reference (needs mujoco-warp 3.17.0).
 - `scripts/terrain_check.py`: in `verify.sh` (full), `terrain_analytic` / `terrain_native`: a terrain build of each
@@ -134,6 +136,26 @@ own codes by `capability.require` and by `jax_ffi.init(model=...)`, before anyth
   `docs/results/robots_check_v100.json`, `docs/results/robots_time_rtx6000.json`.
 - The benchmark harness (`benchmarks/README.md`) scores the forward and the gradients of every engine against the
   same truth files: `docs/results/paper_accuracy_heldout_v100.md`.
+
+### Forest identity gate
+
+Use it before and after any change that should not change what the forest engine computes (refactors of the text
+generation, new features behind switches that are off by default). `scripts/identity_gate.py --engine forest` hashes
+the default library of each model in `FOREST_MODELS` (the G1, go1, Microduck, the Franka arm with a box, two
+equality / tendon scenes) and the G1's forward check binary, per build target (sm_70, sm_86, sm_90, sm_120), at three
+levels: L0 the generated source, `-D` options, packed constants and nvcc command; L1 the preprocessed source; L2
+normalized PTX, SASS and resource usage. Compile only, no GPU. L1 and L2 depend on the toolchain (nvcc, host
+compiler, ptxas, cuobjdump); cuobjdump needs a matching nvdisasm on `PATH` or in `$NVDISASM_PATH`.
+
+The manifest `docs/results/identity_forest.json` is not included. Write one on your toolchain before the change,
+then check after it (exit 0 when identical, 1 on any difference, 2 when not comparable):
+
+    PYTHONPATH=src python scripts/identity_gate.py --engine forest --write --out docs/results/identity_forest.json --force   # before
+    PYTHONPATH=src python scripts/identity_gate.py --engine forest                                                          # after
+
+Build switches that change the generated text or the results (`$DK_FOREST_*`, `$DK_NEWTON_*`, `$DK_ADJ_*`, `$DK_MAXCON`,
+`$DK_SM90_*`, `$DK_SM120_*`, `$DK_CONTACT_REFRESH`, `$DK_CLAMP_IMPLICIT`) must be unset; the script refuses to write
+otherwise.
 
 ## Labels
 

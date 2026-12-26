@@ -194,3 +194,13 @@ def provenance():
                 nablaengine=dict(version=nablaengine.__version__, commit=commit, dirty=dirty),
                 gpu=gpu(), arch=arch, nvcc=nvcc_version(), python=platform.python_version(), packages=packages(),
                 mujoco_warp=mujoco_warp(), environment=environment(), fixtures=rel(fixtures.fixtures_dir()))
+
+
+def run_info(iterations, source=None, model_iterations=None, tolerance=None, substeps=None):
+    """The solver settings a run used, for its result JSON: iterations (the Newton iterations per substep), source
+    ("default": the engine's 10, "model": the model's opt.iterations, "argument"), model_iterations (the model file's
+    opt.iterations), tolerance (the model's opt.tolerance, a build constant) and substeps."""
+    return dict(iterations=int(iterations), iterations_source=source,
+                model_iterations=None if model_iterations is None else int(model_iterations),
+                tolerance=None if tolerance is None else float(tolerance),
+                substeps=None if substeps is None else int(substeps))

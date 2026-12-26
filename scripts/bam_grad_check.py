@@ -19,15 +19,32 @@ import bam_check
 
 GATES = {"g1": dict(one_med=1e-3, one_p90=1e-2, roll_med=1e-2, f32_med=2e-2),
          "microduck": dict(one_med=3e-4, one_p90=1e-3, roll_med=1e-4, f32_med=2e-2)}
+for _k in tuple(bam_check.MICRODUCKS) + ("microduck_body_mg_ball",):
+    GATES.setdefault(_k, GATES["microduck"])
 
 
 def groups(m):
     """{name: (array, index list)}: the input coordinates checked (array: qpos, qvel, ctrl, act)."""
     nv, nq, nu = m.nv, m.nq, m.nu
-    return {"qpos_root": ("qpos", list(range(3))), "qpos_hinge": ("qpos", list(range(7, nq))),
-            "qvel": ("qvel", list(range(nv))), "ctrl": ("ctrl", list(range(nu))),
-            "tau": ("act", list(range(6, nv))), "ext": ("act", list(range(nv + 6, 2 * nv))),
-            "vin0": ("act", [2 * nv]), "drop": ("act", [2 * nv + 1])}
+    s1 = 6 + nu
+    g = {"qpos_root": ("qpos", list(range(3))), "qpos_hinge": ("qpos", list(range(7, 7 + nu))),
+         "qvel": ("qvel", list(range(nv))), "ctrl": ("ctrl", list(range(nu))),
+         "tau": ("act", list(range(6, s1))), "ext": ("act", list(range(nv + 6, nv + s1))),
+         "vin0": ("act", [2 * nv]), "drop": ("act", [2 * nv + 1])}
+    if nq > 7 + nu:
+        g["qpos_extra"] = ("qpos", list(range(7 + nu, 7 + nu + 3)))
+    return g
+
+
+def views(m, gq, gv, ga):
+    """The engine gradient's arrays per group (groups' order and coordinates)."""
+    nv, nu = m.nv, m.nu
+    s1 = 6 + nu
+    out = {"qpos_root": gq[:, :3], "qpos_hinge": gq[:, 7:7 + nu], "qvel": gv, "tau": ga[:, 6:s1],
+           "ext": ga[:, nv + 6:nv + s1], "vin0": ga[:, 2 * nv:2 * nv + 1], "drop": ga[:, 2 * nv + 1:]}
+    if m.nq > 7 + nu:
+        out["qpos_extra"] = gq[:, 7 + nu:7 + nu + 3]
+    return out
 
 
 class Engine:
@@ -160,7 +177,7 @@ def main():
     m0.opt.iterations, m0.opt.ls_iterations = a.iterations, a.iterations
     ref = bam.Reference(m0, b)
     ref.m.opt.tolerance, ref.m.opt.ls_tolerance = 0.0, 0.0
-    m, sv = ref.m, bam.servo(b)
+    m, sv = ref.m, ref.sv
     nq, nv, nu = m.nq, m.nv, m.nu
     t0 = time.perf_counter()
     eng = Engine(a.backend, m0, fp, com, b)
@@ -172,8 +189,10 @@ def main():
     n = len(Z["qpos"])
     fric = np.full(n, m.pair_friction[fp[0], 0])
     cq = rng.normal(0, 1, (n, nq)); cq[:, 3:7] = 0.0
+    if nq > 7 + nu:
+        cq[:, nq - 4:] = 0.0
     cv = rng.normal(0, 1, (n, nv))
-    ca = np.zeros((n, 2 * nv + 2)); ca[:, 6:nv] = rng.normal(0, 1, (n, nu)); ca[:, nv + 6:2 * nv] = rng.normal(0, 1, (n, nu))
+    ca = np.zeros((n, 2 * nv + 2)); ca[:, 6:6 + nu] = rng.normal(0, 1, (n, nu)); ca[:, nv + 6:nv + 6 + nu] = rng.normal(0, 1, (n, nu))
     ca[:, 2 * nv:] = rng.normal(0, 1, (n, 2))
     cq, cv, ca = (np.float32(x).astype(float) for x in (cq, cv, ca))
     X = {k: Z[k] for k in ("qpos", "qvel", "warm", "ctrl", "act")}
@@ -186,9 +205,9 @@ def main():
     tp = r1[-1]
     rec = int(eng.info["rec_words"])
     off = rec - bam.tape_words(nv)
-    flags = tp.reshape(n, sub, rec)[:, :, off + 1 + 3 * nv + 6: off + 1 + 4 * nv]
+    flags = tp.reshape(n, sub, rec)[:, :, off + 1 + 3 * nv + 6: off + 1 + 3 * nv + 6 + nu]
     cur_world = (flags != 0).any(axis=(1, 2))
-    act_rec = tp.reshape(n, sub, rec)[:, :, off + 1 + 2 * nv + 6: off + 1 + 3 * nv]
+    act_rec = tp.reshape(n, sub, rec)[:, :, off + 1 + 2 * nv + 6: off + 1 + 2 * nv + 6 + nu]
     scale = tp.reshape(n, sub, rec)[:, :, off]
     volt = np.abs(np.abs(act_rec) - scale[:, :, None] * sv["frclim"]) <= 1e-6 * sv["frclim"]
     lim_world = cur_world | volt.any(axis=(1, 2))
@@ -197,8 +216,7 @@ def main():
                   dof_substeps=int(flags.size))
 
     gq, gv, gu, ga, ginfo = eng.backward(tp, fric, X["act"], cq, cv, ca, sub)
-    GE = {"qpos_root": gq[:, :3], "qpos_hinge": gq[:, 7:], "qvel": gv, "ctrl": gu, "tau": ga[:, 6:nv],
-          "ext": ga[:, nv + 6:2 * nv], "vin0": ga[:, 2 * nv:2 * nv + 1], "drop": ga[:, 2 * nv + 1:]}
+    GE = dict(views(m, gq, gv, ga), ctrl=gu)
 
     def L64(i, X1):
         q1, v1, _, a1 = ref.step(X1["qpos"], X1["qvel"], X1["warm"], X1["ctrl"], X1["act"], sub)
@@ -254,9 +272,7 @@ def main():
     U = X["ctrl"][None] + rng.normal(0, 0.15, (H, R, nu))
     U = np.float32(U).astype(float)
     gr = eng.rollout_grad(X["qpos"], X["qvel"], X["warm"], U, fric, X["act"], cq, cv, ca, it, sub)
-    RE = {"qpos_root": gr[0][:, :3], "qpos_hinge": gr[0][:, 7:], "qvel": gr[1], "tau": gr[2][:, 6:nv],
-          "ext": gr[2][:, nv + 6:2 * nv], "vin0": gr[2][:, 2 * nv:2 * nv + 1], "drop": gr[2][:, 2 * nv + 1:],
-          "ctrl_first": gr[3][0], "ctrl_last": gr[3][-1], "ctrl_all": gr[3].transpose(1, 0, 2).reshape(R, H * nu)}
+    RE = {**views(m, gr[0], gr[1], gr[2]), "ctrl_first": gr[3][0], "ctrl_last": gr[3][-1], "ctrl_all": gr[3].transpose(1, 0, 2).reshape(R, H * nu)}
 
     def roll64(i, q, v, w, Ui, act):
         for k in range(H):
@@ -306,7 +322,7 @@ def main():
             rows.append((f"rollout {name} median", s["median"], g["roll_med"]))
     ok = tape_ok and all(v <= t for _, v, t in rows) and int((ginfo != 0).sum()) == 0
     res = dict(check="bam_grad_check", model=a.model, backend=a.backend,
-               engine=eng.info.get("engine"), bam=b.key(), substeps=sub, iterations=it,
+               engine=eng.info.get("engine"), bam=eng.info.get("actuator"), substeps=sub, iterations=it,
                lift=a.lift or 0.0, seed=a.seed, worlds=n, eps=a.eps, eps32=a.eps32, horizon=H, rollout_worlds=R,
                rollout_worlds_with_limits=int(nl),
                init_seconds=t_init, fd_seconds=dict(one=t_fd, rollout=t_rfd), tape_bitwise=tape_ok, limits=limits,
@@ -321,7 +337,7 @@ def main():
             if s.get("n"):
                 print(f"{tag:10s} {name:11s} world rel med {s['median']:.1e} p90 {s['p90']:.1e} max {s['max']:.1e} | "
                       f"entry med {e['median']:.1e} p90 {e['p90']:.1e} max {e['max']:.1e} | excl {x['excluded']}/{x['coords']}")
-    print(json.dumps(dict(model=a.model, backend=a.backend, bam=b.key(), tape_bitwise=tape_ok, limits=limits)))
+    print(json.dumps(dict(model=a.model, backend=a.backend, engine=eng.info.get("engine"), bam=eng.info.get("actuator"), tape_bitwise=tape_ok, limits=limits)))
     line("one", one)
     line("one/lim", one_cur)
     line("own f32", own)

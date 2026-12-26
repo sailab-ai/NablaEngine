@@ -163,6 +163,8 @@ __device__ __forceinline__ void kin_load(S& s, int w, const float* qpos, const f
   kin_copy(s.qpos, qpos + (size_t)w * NQ, NQ, lane);
   kin_copy(s.qvel, qvel + (size_t)w * NV, NV, lane);
   if (lane < 3) s.com[lane] = com[(size_t)w * COM_WORDS + lane];  // (fixtures: not in the kinematics outputs)
+//@@hook world.load
+//@@end world.load
   __syncwarp();
 }
 
@@ -344,9 +346,38 @@ MASS_GUARD = (
 MASS_GUARD_DEFINE = "#define KIN_MINVAL 1e-15f  // mjMINVAL (kinematics.MASS_GUARD)\n"
 
 
+MASS_GUARD_NB64 = (
+    ("  for (int b = lane; b < NB; b += 32) if (b >= 1) {\n    float ip[7], c[3];\n    body_ipos(b, s.com, ip);\n"
+     "    qrot(s.Q[b], ip, c);\n    const float Mb = ip[3];\n"
+     "    for (int k = 0; k < 3; k++) s.C[b][k] = (s.X[b][k] + c[k]) * Mb;\n",
+     "  float XI3[2][3] = {};  // (+ xipos of the bodies lane, lane + 32: the light-subtree fallback)\n"
+     "  for (int b = lane; b < NB; b += 32) if (b >= 1) {\n    float ip[7], c[3];\n    body_ipos(b, s.com, ip);\n"
+     "    qrot(s.Q[b], ip, c);\n    const float Mb = ip[3];\n"
+     "    for (int k = 0; k < 3; k++) { XI3[b >> 5][k] = s.X[b][k] + c[k]; s.C[b][k] = XI3[b >> 5][k] * Mb; }\n", 1),
+    ("      for (int k = 0; k < 3; k++) s.C[b][k] = s.C[b][k] / s.Mt[b];\n",
+     "      for (int k = 0; k < 3; k++) s.C[b][k] = s.Mt[b] >= KIN_MINVAL ? s.C[b][k] / s.Mt[b] : XI3[b >> 5][k];"
+     "  // (mj_comPos)\n", 1),
+    ("  float gc1[3];  // C_1 bar from the cvel reference point (every lane: the same sum)\n",
+     "  float dX[2][3] = {};  // a light subtree: its COM's cotangent on xipos (the bodies lane, lane + 32)\n"
+     "  float gc1[3];  // C_1 bar from the cvel reference point (every lane: the same sum)\n", 1),
+    ("        s.rb[b][k] = (b == 1 ? s.rb[b][k] + gsc[(size_t)w * NB * 3 + k] + gc1[k] : s.rb[b][k]) / s.Mt[b];\n",
+     "      {\n"
+     "        const float cb = b == 1 ? s.rb[b][k] + gsc[(size_t)w * NB * 3 + k] + gc1[k] : s.rb[b][k];\n"
+     "        const bool heavy = s.Mt[b] >= KIN_MINVAL;\n"
+     "        s.rb[b][k] = heavy ? cb / s.Mt[b] : 0.f;\n"
+     "        dX[b >> 5][k] = heavy ? 0.f : cb;\n"
+     "      }\n", 1),
+    ("    for (int k = 0; k < 3; k++) { g[k] = m * s.G[b][k]; s.F[b][k] += g[k]; }\n",
+     "    for (int k = 0; k < 3; k++) {\n"
+     "      g[k] = s.Mt[b] >= KIN_MINVAL ? m * s.G[b][k] : m * s.G[b][k] + dX[b >> 5][k];\n"
+     "      s.F[b][k] += g[k];\n    }\n", 1),
+)
+
+
 def mass_guard(src):
-    """src (the kinematics text after world_params' mass edits) with MASS_GUARD."""
-    for a, b, n in MASS_GUARD:
+    """src (the kinematics text after world_params' mass edits) with MASS_GUARD (MASS_GUARD_NB64 on the text for more
+    than 31 bodies)."""
+    for a, b, n in (MASS_GUARD_NB64 if "(model_hooks.KIN_NB64" in src else MASS_GUARD):
         if src.count(a) != n:
             raise RuntimeError(f"forest kinematics: mass guard anchor found {src.count(a)} times, expected {n}: {a[:60]!r}")
         src = src.replace(a, b)

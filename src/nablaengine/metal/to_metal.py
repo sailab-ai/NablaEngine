@@ -1,5 +1,6 @@
 """Translate the engine's generated CUDA source (forward + adjoint device code) into Metal Shading
 Language. The physics text is not rewritten; the translation is mechanical:"""
+import os
 import re
 import subprocess
 import sys
@@ -9,10 +10,14 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 THREAD_REFS = {"CapCap", "EllLs", "CSink", "DSink", "CGeom", "GJKResult", "Polytope", "Simplex", "SupportPoint", "MultiBuf", "f3",
-               "HfCand", "HfCon", "HfEmitAll", "HfEmitOne", "RF", "D1", "DN", "real", "CcdWit", "CyBuf", "CyRec", "Sink"}
+               "HfCand", "HfCon", "HfEmitAll", "HfEmitOne", "RF", "D1", "DN", "real", "CcdWit", "CyBuf", "CyRec", "Sink",
+               "FlD"}
 TYPED_PTR_FUNCS = {}
 THREAD_PTR_TYPES = {"real", "RF", "D1", "DN"}
 ANY_SPACE_PTR_TYPES = set()
+LOCAL_FLOAT_REFS = {"eq_jtf", "ten_jtf"}
+NAMED_T_FUNCS = {"ec_eval"}
+LOCAL_OUT_FUNCS = {"ec_cross", "ec_qrot"}
 TWO_SPACE_TEMPLATES = {"S", "E"}
 DEVICE_REFS = {"Hand"}
 
@@ -111,6 +116,130 @@ def adj_union_to_device(dev, tags=("UA",)):
     return dev, names
 
 
+def post_state_to_device(text):
+    """DK_METAL_POST_DEVICE (default auto: on with the adjoint's device record, i.e. more than 32 dofs): k_post's mass
+    matrix M and its factor L out of the threadgroup state SimN. M points at the Hand record's M (k_pre writes it; k_post
+    only reads it) instead of a threadgroup copy, and L at a new Hand member L_post (per world, device memory). The device
+    code is unchanged (pointer members of the same names) and the results are bitwise the same; the smaller state lets
+    more worlds share a GPU core (the G1: SimN 8656 -> 3632 bytes, k_post about 1.6x faster on an M4 Pro)."""
+    i = text.index("struct SimNT {")
+    j = text.index("\n};", i)
+    blk, n = re.subn(r"\n  float M\[([^\]]+)\], L\[([^\]]+)\];\n",
+                     r"\n  const device float* M;  // (the Hand record's M: to_metal.py DK_METAL_POST_DEVICE)\n"
+                     r"  device float* L;  // (the Hand record's L_post)\n", text[i:j])
+    if n == 0:
+        blk, n = re.subn(r"\n  [^\n;]*\*\s*M;([^\n]*)\n  float L\[([^\]]+)\];",
+                         r"\n  const device float* M;\1\n  device float* L;  // (the Hand record's L_post)", text[i:j])
+    if n != 1:
+        raise ValueError("DK_METAL_POST_DEVICE: SimNT's M, L")
+    text = text[:i] + blk + text[j:]
+    i = text.index("struct Hand {")
+    j = text.index("\n};", i)
+    m = re.search(r"\n  float M\[([^\]]+)\]", text[i:j])
+    if not m:
+        raise ValueError("DK_METAL_POST_DEVICE: Hand's M")
+    k = text.index("\n", i + m.end())
+    text = text[:k] + f"\n  float L_post[{m.group(1)}];  // (k_post's factor: to_metal.py DK_METAL_POST_DEVICE)" + text[k:]
+    text, n = re.subn(r"\n  for \(int i = lane; i < [^;]+; i \+= 32\) s\.M\[i\] = g\.M\[i\];\n",
+                      "\n  if (lane == 0) { s.M = g.M; s.L = const_cast<device float*>(g.L_post); }\n", text)
+    if n == 0:
+        text, n = re.subn(r"\n  if \(lane == 0\) s\.M = g\.M;",
+                          "\n  if (lane == 0) { s.M = g.M; s.L = const_cast<device float*>(g.L_post); }", text)
+    if n < 1:
+        raise ValueError("DK_METAL_POST_DEVICE: post_world_on's copy of M")
+    return text
+
+
+def post_rows_to_device(text):
+    """DK_METAL_POST_ROWS: k_post's read-only row and contact arrays (SimN's efc_D, efc_kind, efc_a, efc_b, con_row,
+    con_dim, con_nrow, con_nd) point at the Hand record's arrays of the same names (k_pre writes them; k_post only reads
+    them) instead of threadgroup copies. The device code is unchanged (pointer members of the same names) and the
+    results are bitwise the same; SimN shrinks by 9 bytes per row and 5 per contact (the G1: 1664)."""
+    i = text.index("struct SimNT {")
+    j = text.index("\n};", i)
+    blk = text[i:j]
+    subs = [(r"\n(\s*)float efc_D\[(\w+)\], efc_jar\[\2\];",
+             r"\n\1const device float* efc_D;  // (in Hand: to_metal.py DK_METAL_POST_ROWS)\n\1float efc_jar[\2];"),
+            (r"\n(\s*)unsigned char efc_kind\[\w+\], efc_a\[\w+\];\n\s*signed char efc_b\[\w+\];",
+             r"\n\1const device unsigned char *efc_kind, *efc_a;  // (in Hand)\n\1const device signed char* efc_b;"),
+            (r"\n(\s*)unsigned short con_row\[\w+\];\n\s*unsigned char con_dim\[\w+\], con_nrow\[\w+\], con_nd\[\w+\];",
+             r"\n\1const device int *con_row, *con_dim, *con_nrow, *con_nd;  // (in Hand)")]
+    for a, b in subs:
+        blk, n = re.subn(a, b, blk)
+        if n != 1:
+            raise ValueError(f"DK_METAL_POST_ROWS: SimNT's arrays ({a!r})")
+    text = text[:i] + blk + text[j:]
+    text, n1 = re.subn(r"\n  for \(int r = lane; r < nefc; r \+= 32\) \{\n    s\.efc_kind\[r\] = g\.efc_kind\[r\]; "
+                       r"s\.efc_a\[r\] = g\.efc_a\[r\]; s\.efc_b\[r\] = g\.efc_b\[r\]; s\.efc_D\[r\] = g\.efc_D\[r\];\n  \}"
+                       r"\n  for \(int c = lane; c < ncon; c \+= 32\) \{\n    s\.con_dim\[c\] = g\.con_dim\[c\]; "
+                       r"s\.con_row\[c\] = g\.con_row\[c\]; s\.con_nrow\[c\] = g\.con_nrow\[c\]; s\.con_nd\[c\] = g\.con_nd\[c\];\n  \}",
+                       "\n  if (lane == 0) {\n    s.efc_kind = g.efc_kind; s.efc_a = g.efc_a; s.efc_b = g.efc_b; s.efc_D = g.efc_D;\n"
+                       "    s.con_dim = g.con_dim; s.con_row = g.con_row; s.con_nrow = g.con_nrow; s.con_nd = g.con_nd;\n  }", text)
+    if n1 < 1:
+        raise ValueError("DK_METAL_POST_ROWS: post_world_on's copies")
+    return text
+
+
+PRE_CON = ("con_pair", "con_dim", "con_row", "con_nrow", "con_nd")
+
+
+def pre_state_to_device(text):
+    """DK_METAL_PRE_DEVICE: k_pre's contact arrays (SimP's con_pair, con_dim, con_row, con_nrow, con_nd, con_mu) point at
+    the Hand record's arrays of the same names (device memory, per world) instead of threadgroup copies that k_pre
+    writes back at its end. The device code is unchanged (pointer members of the same names; the write-back becomes a
+    copy onto itself) and the results are bitwise the same; SimP shrinks by 24 bytes per contact (the G1: 1536)."""
+    i = text.index("struct SimP {")
+    j = text.index("\n};", i)
+    blk, n1 = re.subn(r"\n(\s*)int con_pair\[(\w+)\], con_dim\[\2\], con_row\[\2\], con_nrow\[\2\], con_nd\[\2\];",
+                      r"\n\1device int *con_pair, *con_dim, *con_row, *con_nrow, *con_nd;  // (in Hand: to_metal.py DK_METAL_PRE_DEVICE)",
+                      text[i:j])
+    blk, n2 = re.subn(r"\n(\s*)float con_mu\[\w+\];", r"\n\1device float* con_mu;  // (in Hand)", blk)
+    if (n1, n2) != (1, 1):
+        raise ValueError(f"DK_METAL_PRE_DEVICE: SimP's contact arrays ({n1}, {n2})")
+    text = text[:i] + blk + text[j:]
+    sets = " ".join(f"s.{x} = g.{x};" for x in PRE_CON + ("con_mu",))
+    text, n = re.subn(r"(\n\s*)s\.M = g\.M; s\.con_dist = g\.con_dist;", rf"\1{sets}\g<0>", text)
+    if n < 1:
+        raise ValueError("DK_METAL_PRE_DEVICE: SimP's pointer set-up")
+    return text
+
+
+def adj_arrays_to_device(text, names):
+    """DK_METAL_ADJ_ARRAYS (default with the adjoint's device record: X,Wl,Wy,AL2): more of Adj's per-body arrays in the
+    device record AdjDev, as pointer members set by the kernel (bitwise the same results; the G1's adjoint state 6080 ->
+    4592 bytes). z cannot move (the device code selects between it and the threadgroup zr in one expression)."""
+    i = text.index("struct Adj {")
+    j = text.index("\n};", i)
+    blk = text[i:j]
+    moved = []
+    for name in names:
+        lines = blk.split("\n")
+        for k, ln in enumerate(lines):
+            if not ln.startswith("  float ") or ln.startswith("   "):
+                continue
+            decls = [d.strip() for d in ln.strip()[len("float "):-1].split(",")]
+            hit = [d for d in decls if re.fullmatch(rf"{name}(\[[^\]]+\])(\[[^\]]+\])", d)]
+            if not hit:
+                continue
+            dims = re.fullmatch(rf"{name}(\[[^\]]+\])(\[[^\]]+\])", hit[0])
+            rest = [d for d in decls if d is not hit[0]]
+            lines[k] = ("  float " + ", ".join(rest) + ";") if rest else ""
+            lines.insert(k + 1, f"  device float (*{name}){dims.group(2)};  // (in AdjDev: to_metal.py DK_METAL_ADJ_ARRAYS)")
+            moved.append((name, hit[0]))
+            break
+        else:
+            raise ValueError(f"DK_METAL_ADJ_ARRAYS: Adj has no top-level array {name}")
+        blk = "\n".join(lines)
+    text = text[:i] + blk + text[j:]
+    i = text.index("struct AdjDev {")
+    k = text.index("\n", i) + 1
+    text = text[:k] + "".join(f"  float m_{d};  // (Adj::{n}: to_metal.py DK_METAL_ADJ_ARRAYS)\n" for n, d in moved) + text[k:]
+    a = "    device AdjDev& u = adj_ua[blockIdx.x];\n"
+    if text.count(a) != 1:
+        raise ValueError("DK_METAL_ADJ_ARRAYS: k_adjoint's record")
+    return text.replace(a, a + "".join(f"    s.{n} = u.m_{n};\n" for n, _ in moved))
+
+
 def device_members(dev):
     """The split states' pointer members (SimNT, SimP: into Hand and the kernel buffers) as device pointers."""
     out = dev
@@ -120,7 +249,7 @@ def device_members(dev):
         body = out[i:j].split("\n")
         for t, line in enumerate(body[1:], 1):
             code = line.split("//")[0]
-            m = re.match(r"(\s*)((?:const\s+)?(?:float|int2|int|unsigned char|signed char|unsigned long long|unsigned short|unsigned)\b)\s*(.*?);(.*)$", line)
+            m = re.match(r"(\s*)((?:const\s+)?(?:float|int2|int|unsigned char|signed char|unsigned long long|unsigned short|unsigned|DofMask)\b)\s*(.*?);(.*)$", line)
             if "*" in code and m:
                 ind, typ, decls, rest = m.groups()
                 ds = split_top(decls)
@@ -193,7 +322,7 @@ def constants_text(dev, consts):
     decl_type, pieces, pos = {}, [], 0
     for m in re.finditer(r"__device__\s+([^;(){}]+);", dev):
         body = m.group(1)
-        t = re.match(r"((?:unsigned |signed )?(?:long long|int|float|char|short))\s+(.*)", body, re.S)
+        t = re.match(r"((?:unsigned |signed )?(?:long long|int|float|char|short)|BMask)\s+(.*)", body, re.S)
         if not t:
             raise ValueError(f"global not understood: {body[:80]}")
         for name in re.findall(r"(\w+)\s*\[", t.group(2)):
@@ -205,14 +334,22 @@ def constants_text(dev, consts):
         if name not in decl_type:
             raise ValueError(f"constant {name} has no declaration")
         dt = decl_type[name]
-        if dt == "unsigned long long":  # (nb64: more than 32 bodies) the loader copies 32-bit words: low, high per entry
-            assert len(vals) % 2 == 0, name
+        if dt == "unsigned long long":
+            if ct != "uint" or len(vals) % 2:
+                raise ValueError(f"constant {name}: unsigned long long from {ct} x {len(vals)}")
             vals = [int(lo) | int(hi) << 32 for lo, hi in zip(vals[0::2], vals[1::2])]
+        if dt == "BMask":
+            if ct != "uint" or len(vals) % 4:
+                raise ValueError(f"constant {name}: BMask from {ct} x {len(vals)}")
+            w = [int(x) for x in vals]
+            body = ", ".join(f"{{{w[k] | w[k + 1] << 32}ul, {w[k + 2] | w[k + 3] << 32}ul}}" for k in range(0, len(w), 4))
+            defs.append(f"constant dk_mask128 {name}[{len(w) // 4}] = {{{body}}};")
+            continue
         if dt == "float":
             body = ", ".join(flit(v) for v in vals)
         else:
-            sfx = "ul" if dt == "unsigned long long" else "u" if dt.startswith("unsigned") else ""
-            body = ", ".join(str(int(v)) + sfx for v in vals)
+            body = ", ".join(str(int(v)) + ("ul" if dt == "unsigned long long" else "u" if dt.startswith("unsigned") else "")
+                             for v in vals)
         mt = {"float": "float", "int": "int", "unsigned int": "uint", "unsigned long long": "ulong"}[dt]
         defs.append(f"constant {mt} {name}[{max(len(vals), 1)}] = {{{body if len(vals) else '0'}}};")
     missing = [n for n in decl_type if n not in consts and not n.startswith(("g_prof", "g_aprof"))]
@@ -270,7 +407,11 @@ def rewrite_functions(dev):
                 sp = "DK_SPACE" if tm.group(2) in ANY_SPACE_PTR_TYPES else "thread"
                 new.append(f"{'DK_CONST ' if tm.group(1) else ''}{sp} {tm.group(2)}* {tm.group(3)}{default}")
                 continue
-            if tm and old_tnames and tm.group(2) in old_tnames and not t_by_value(params, tm.group(2)):
+            if tm and tm.group(2) in old_tnames and m.group(4) in LOCAL_OUT_FUNCS and not tm.group(1):
+                new.append(f"thread {tm.group(2)}* {tm.group(3)}{default}")
+                continue
+            if tm and old_tnames and tm.group(2) in old_tnames and m.group(4) not in NAMED_T_FUNCS | LOCAL_OUT_FUNCS \
+                    and not t_by_value(params, tm.group(2)):
                 new.append(f"{tm.group(1) or ''}DK_SPACE {tm.group(2)}* {tm.group(3)}{default}")
                 continue
             pa = re.fullmatch(r"(const\s+)?(\w+)\s*\(\s*\*\s*(\w+)\s*\)\s*\[(\w+)\]", p)
@@ -302,6 +443,8 @@ def rewrite_functions(dev):
                 if not r:
                     raise ValueError(f"{m.group(4)}: reference parameter not understood: {p}")
                 space = "thread" if r.group(2) in THREAD_REFS else "device" if r.group(2) in DEVICE_REFS else "threadgroup"
+                if r.group(2) == "float" and m.group(4) in LOCAL_FLOAT_REFS:
+                    space = "thread"
                 if r.group(2) in TWO_SPACE_TEMPLATES and r.group(2) in old_tnames:
                     space = "DK_SPACE"
                 new.append(f"{r.group(1) or ''}{space} {r.group(2)}& {r.group(3) or f'dk_unnamed{len(new)}'}{default}")
@@ -375,6 +518,54 @@ def local_pointers(text):
         pos = i + 1
     out.append(text[pos:])
     return "".join(out), n
+
+
+def _bodies(text):
+    out = {}
+    for mt in re.finditer(r"(?:template\s*<[^<>]*>\s*)?(?:__device__|__global__)\b[^;{}()]*?\b(\w+)\s*\(", text):
+        k, d = mt.end(), 1
+        while d and k < len(text):
+            d += {"(": 1, ")": -1}.get(text[k], 0)
+            k += 1
+        rest = text[k:k + 400].lstrip()
+        if not rest.startswith("{"):
+            continue
+        i = text.index("{", k)
+        k, d = i + 1, 1
+        while d and k < len(text):
+            d += {"{": 1, "}": -1}.get(text[k], 0)
+            k += 1
+        out.setdefault(mt.group(1), []).append(text[i:k])
+    return out
+
+
+def thread_dk_obj(dev, kernels):
+    """TerrainConfig.objects on Metal: dk_obj (the world's object slots, device memory) as a hidden first parameter of
+    every device function from which ter_box is reachable, passed on by every call to one; each kernel declares it
+    (null) and sets it where the CUDA kernel sets the block's pointer (k_substep, pre_world, k_adjoint, k_pre_a)."""
+    bodies = _bodies(dev)
+    need, changed = {"ter_box"}, True
+    while changed:
+        changed = False
+        for n, bs in bodies.items():
+            if n not in need and any(re.search(rf"\b{x}(\s*<[^<>();]*>)?\s*\(", b) for b in bs for x in need):
+                need.add(n)
+                changed = True
+    call = re.compile(r"(?<![\w.>])(" + "|".join(sorted(need, key=len, reverse=True)) + r")(\s*<[^<>();]*>)?\s*\(")
+
+    def calls(text):
+        text = call.sub(lambda mt: f"{mt.group(1)}{mt.group(2) or ''}(dk_obj, ", text)
+        return re.sub(r"\(dk_obj, \s*\)", "(dk_obj)", text)
+    dev = calls(dev)
+    dev = re.sub(r"(__device__\b[^;{}()]*?\b(?:" + "|".join(need) + r"))\(dk_obj", r"\1(const device float* dk_obj", dev)
+    out = {}
+    for name, text in kernels.items():
+        if re.search(r"\bdk_obj\b", text) or call.search(text):
+            text = calls(text)
+            i = text.index("{") + 1
+            text = text[:i] + "\n  const device float* dk_obj = nullptr;  // (TerrainConfig.objects: thread_dk_obj)" + text[i:]
+        out[name] = text
+    return dev, out
 
 
 def gotos_to_breaks(dev):
@@ -456,6 +647,7 @@ def spelling(text):
     text = re.sub(r'asm\("rcp\.approx\.ftz\.f32 %0, %1;" : "=f"\((\w+)\) : "f"\((\w+)\)\);', r"\1 = 1.0f / \2;", text)
     text = re.sub(r'asm\("rsqrt\.approx\.ftz\.f32 %0, %1;" : "=f"\((\w+)\) : "f"\((\w+)\)\);', r"\1 = 1.0f / sqrt(\2);", text)
     text = re.sub(r"__device__\s+const\s+unsigned\s+(\w+\[\d+\]\s*=)", r"constant uint \1", text)
+    text = re.sub(r"__device__\s+const\s+((?:unsigned|signed)\s+(?:char|short))\s+(\w+\[[^\]]+\]\s*=)", r"constant \1 \2", text)
     text = re.sub(r"__forceinline__ float\* (cf_tab)\(", r"__forceinline__ auto \1(", text)
     text = re.sub(r"__device__\s+const\s+(float|int)\s+(\w+\[[^\]]+\]\s*=)", r"constant \1 \2", text)
     text = re.sub(r"template <class T> struct dk_is_ptr[^\n]*\n", "", text)
@@ -475,6 +667,13 @@ def spelling(text):
                 depth += {"(": 1, ")": -1}.get(text[k], 0)
                 k += 1
             args = split_top(text[mt.end():k - 1]) if text[mt.end():k - 1].strip() else []
+            whole = []
+            for x in args:
+                if whole and re.search(r"\w<[\w:\s,]*$", whole[-1]):
+                    whole[-1] += "," + x
+                else:
+                    whole.append(x)
+            args = whole
             if re.match(r"\s*\)\s*\{", text[k - 1:k + 3]) or any(re.match(r"(const\s+)?\w+[\s*&]+\w+$", x) for x in args):
                 out.append(text[pos:k]); pos = k
                 continue
@@ -712,9 +911,62 @@ def kin_kernel(src_fn, head, state):
     return head + body + "\n"
 
 
+def terrain_material_pointers(out):
+    """TerrainConfig.terrain_material: a contact row's solref / solimp pointers (sref, simp) are the model's constants
+    or, for an element with its own material, the material words and a local copy (omsi): one pointer in two address
+    spaces, which MSL has not. The material case passes its own thread arrays to the (templated) impedance function
+    instead: the same values, the same arithmetic."""
+    fwd = re.compile(r"( *)float omsi\[5\];\n(\s*if \(con\) \{\n(?:.*\n)*?)( *)sref = em \+ 1;\n *simp = omsi;\n"
+                     r"((?: *\}\n)+ *float k, bb, imp;\n)( *)kbimp\(sref, simp, pos, h, &k, &bb, &imp\);")
+    out, n1 = fwd.subn(lambda mt: f"{mt[1]}float omsi[5], dk_sr[2];\n{mt[1]}bool dk_mat = false;\n{mt[2]}"
+                      f"{mt[3]}dk_sr[0] = em[1];\n{mt[3]}dk_sr[1] = em[2];\n{mt[3]}dk_mat = true;\n{mt[4]}"
+                      f"{mt[5]}if (dk_mat) kbimp(dk_sr, omsi, pos, h, &k, &bb, &imp);\n"
+                      f"{mt[5]}else kbimp(sref, simp, pos, h, &k, &bb, &imp);", out)
+    adj = re.compile(r"( *)float omsi\[5\];\n(\s*if \(em_md == 2\) \{\n(?:.*\n)*?)( *)sref = em \+ 1;\n *simp = omsi;\n"
+                     r"( *\}\n)( *)adj_row_impedance\(sref, simp, ([^;]*)\);")
+    out, n2 = adj.subn(lambda mt: f"{mt[1]}float omsi[5], dk_sr[2];\n{mt[2]}{mt[3]}dk_sr[0] = em[1];\n"
+                      f"{mt[3]}dk_sr[1] = em[2];\n{mt[4]}{mt[5]}if (em_md == 2) adj_row_impedance(dk_sr, omsi, {mt[6]});\n"
+                      f"{mt[5]}else adj_row_impedance(sref, simp, {mt[6]});", out)
+    if "simp = omsi;" in out:
+        raise ValueError(f"terrain_material: a contact row's material pointers not understood ({n1} forward, {n2} adjoint)")
+    return out
+
+
+def forest_model_features(dev):
+    """The device text of model features whose C++ has no direct MSL form (each a no-op where the text is absent):
+    connect equalities and tendons (ec_J: a pointer into the caller's state right after con_J), the wide Cholesky of 36 to
+    48 dofs (a pointer chosen between the right-hand side and the factor, which may be in different address spaces:
+    chosen per element), and body sets of more than 64 bodies (unsigned __int128: prelude.metal's dk_mask128)."""
+    old = "__forceinline__ float* ec_J(const S& s) {\n  return (float*)(s.con_J + MAXCON);\n}"
+    if " ec_J(const S& s)" in dev:
+        if dev.count(old) != 1:
+            raise ValueError("ec_J: its definition")
+        dev = dev.replace(old, "__forceinline__ auto ec_J(const S& s) {\n  return dk_mut(&s.con_J[MAXCON][0][0]);\n}")
+    if " chol_solve_bcast_wide(" in dev:
+        for a, b in (("      const float* q = rhs ? b : L + TRI(32 + u, 0);\n", ""),
+                     ("      float* out = rhs ? b + 32 + tr : L + TRI(32 + t, 32 + u);\n", ""),
+                     ("s = WFMS(p[j], q[j], s);\n      *out = s;",
+                      "s = WFMS(p[j], (rhs ? b[j] : L[TRI(32 + u, 0) + j]), s);\n"
+                      "      if (rhs) b[32 + tr] = s; else L[TRI(32 + t, 32 + u)] = s;")):
+            if dev.count(a) != 1:
+                raise ValueError(f"chol_solve_bcast_wide: {a!r} found {dev.count(a)} times")
+            dev = dev.replace(a, b)
+    dev = dev.replace("  if (A != L) {", "  if (dk_ptr_ne(A, L)) {")
+    if "typedef unsigned __int128 BMask;" in dev:
+        i = dev.index("typedef unsigned __int128 BMask;")
+        j = dev.index("DKC BMask c_ancmask[NB];", i)
+        dev = dev[:i] + "typedef dk_mask128 BMask;  // (prelude.metal, with bm_shfl and bm_ffs)\n" + dev[j:]
+        dev = dev.replace("~(BMask)1;", "~bm_word(1u);").replace("while (hb) {", "while (bm_any(hb)) {")
+        dev = dev.replace("hb &= hb - 1;", "hb = bm_drop(hb);")
+        if "__int128" in dev or "(BMask)" in dev:
+            raise ValueError("a 128-bit body set's expression not understood")
+    return dev
+
+
 def main():
     src, consts = open(sys.argv[1]).read(), np.fromfile(sys.argv[2], np.float32)
     import os
+    objects = False
     FOREST[0] = " k_pre_a(" in src
     if FOREST[0] and (re.search(r"#define DK_PRE2W [1-9]", src) or re.search(r"#define DK_ADJ_WARPS [2-9]", src)):
         raise ValueError("the forest engine's two-warp modes (DK_PRE2W, DK_ADJ_WARPS 2): one SIMD group per world on Metal")
@@ -728,10 +980,18 @@ def main():
         i1 = dev.index("};", i0)
         dev = dev[:i0] + re.sub(r"\bconst (float|int)\*", r"constant \1*", dev[i0:i1]) + dev[i1:]
         dev = dev.replace("__device__ TerrainPtrs g_ter;", "constant TerrainPtrs g_ter = DK_TERRAIN_INIT;")
+        dev = dev.replace("__device__ const float* g_tmat;", "constant float* constant g_tmat = DK_TERRAIN_TMAT;")
         if re.search(r"^#define TERRAIN_NOBJ [1-9]", src, flags=re.M):
-            raise ValueError("a terrain build with object slots (TerrainConfig.objects): not on Metal yet")
-        dev = dev.replace("__shared__ const float* dk_obj;", "#define dk_obj ((constant float*)nullptr)  // (no object slots)")
-        dev = dev.replace("__device__ __forceinline__ const float* ter_box(int e)", "__device__ __forceinline__ auto ter_box(int e)")
+            objects = True
+            dev = dev.replace("__shared__ const float* dk_obj;", "")
+            old = re.search(r"__device__ __forceinline__ const float\* ter_box\(int e\) \{[^\n]*\}", dev)
+            if not old:
+                raise ValueError("ter_box: its definition")
+            dev = dev.replace(old.group(0), "__device__ __forceinline__ dk_rof ter_box(int e) { dk_rof r; "
+                              "if (e >= OBJ_E0) r = dk_obj + 15 * (e - OBJ_E0); else r = g_ter.box + 15 * e; return r; }")
+        else:
+            dev = dev.replace("__shared__ const float* dk_obj;", "#define dk_obj ((constant float*)nullptr)  // (no object slots)")
+            dev = dev.replace("__device__ __forceinline__ const float* ter_box(int e)", "__device__ __forceinline__ auto ter_box(int e)")
     if "struct HfEmitAll" in dev:
         dev = re.sub(r"(?<![\w&*])HfCand\* (\w+);", r"thread HfCand* \1;", dev)
         dev = re.sub(r"(const )?HfCand& (\w+) =", r"\1thread HfCand& \2 =", dev)
@@ -744,11 +1004,12 @@ def main():
         dev = dev.replace("const float *sref, *simp;", "dk_rof sref, simp;")
         dev = re.sub(r"const float \*sref = ([^;]*?), \*simp = ([^;]*?);", r"dk_rof sref, simp; sref = \1; simp = \2;", dev)
         dev = re.sub(r"(\n\s*)const float\* dampw;", r"\1dk_rof dampw;", dev)
+    dev = forest_model_features(dev)
     if split:
         dev = device_members(dev)
     adj_spec = os.environ.get("DK_METAL_ADJ_DEVICE", "auto")
     nv_src = int((re.search(r"^#define NV (\d+)", src, flags=re.M) or [0, 0])[1])
-    adj_dev = adj_spec == "1" or (adj_spec == "auto" and nv_src > 32)
+    adj_dev = adj_spec == "1" or (adj_spec == "auto" and nv_src > 24)
     ua_names = []
     if adj_dev:
         if adj_spec not in ("1", "auto"):
@@ -772,9 +1033,26 @@ def main():
                       for ln in dev_p.split("\n"))
     kp_ = {k: "\n".join(re.sub(r"\[0\]", "[1]", ln) if decl.match(ln) and "=" not in ln and ln.rstrip().endswith(";") else ln
                         for ln in v.split("\n")) for k, v in kp_.items()}
+    if objects:
+        dev_p, kp_ = thread_dk_obj(dev_p, kp_)
     dev_p, cdefs = constants_text(dev_p, decode_constants(loader, consts))
     dev_p, n_fn, n_ptr = rewrite_functions(dev_p)
     k_adj = K_ADJOINT
+    if re.search(r"#define DK_ADJ_CLAMP_KV 2\b", src) or "DK_ADJ_CLAMP_KV=2" in os.environ.get("DK_DEFINES", ""):
+        mt = re.search(r"(?:^|\s)DK_METAL_CLAMP_SOFT=(\S+)", os.environ.get("DK_DEFINES", ""))
+        k_adj += f"  const float clamp_soft = {mt.group(1) if mt else '0.2f'};\n"
+        k_adj = k_adj.replace("  const device float* ctrl = nullptr;\n", "  const device float* ctrl = bam;\n", 1)
+    if "s.sur_mu = cone_mu;" in kp_["k_adjoint"]:
+        dd = os.environ.get("DK_DEFINES", "")
+        mu = re.search(r"(?:^|\s)DK_METAL_CONE_MU=(\S+)", dd)
+        clip = re.search(r"(?:^|\s)DK_METAL_IMPULSE_CLIP=(\S+)", dd)
+        k_adj += (f"  const float cone_mu = {mu.group(1) if mu else '0.0f'};\n"
+                  f"  const float impulse_clip = {clip.group(1) if clip else 'INFINITY'};\n")
+    if "cg_set(s, gcon," in kp_["k_adjoint"]:
+        k_adj = k_adj.replace("uint3 dk_tg [[threadgroup_position_in_grid]]",
+                              "const device float* gcon_buf [[buffer(14)]], uint3 dk_tg [[threadgroup_position_in_grid]]", 1)
+        k_adj += "  const device float* gcon = gcon_buf[0] != 0.f ? gcon_buf + 4 : nullptr;\n"
+
     if adj_dev:
         k_adj = k_adj.replace("                      device float* gbam_in [[buffer(11)]], constant KParams& kp [[buffer(12)]],\n",
                               "                      device float* gbam_in [[buffer(11)]], constant KParams& kp [[buffer(12)]],\n"
@@ -819,13 +1097,35 @@ def main():
         text = two_warp_paths(text)
     text = lambdas_to_macros(text)
     text, n_auto = spelling(text)
+    post_spec = os.environ.get("DK_METAL_POST_DEVICE", "auto")
+    if split and post_spec in ("1", "auto"):
+        text = post_state_to_device(text)
+    rows_spec = os.environ.get("DK_METAL_POST_ROWS", "auto")
+    if split and rows_spec in ("1", "auto"):
+        text = post_rows_to_device(text)
+    pre_spec = os.environ.get("DK_METAL_PRE_DEVICE", "auto")
+    if split and (pre_spec == "1" or (pre_spec == "auto" and nv_src > 24)):
+        text = pre_state_to_device(text)
+    arrays = os.environ.get("DK_METAL_ADJ_ARRAYS", "X,Wl,Wy,AL2" if adj_dev else "")
+    if arrays and arrays != "0":
+        if not adj_dev:
+            raise ValueError("DK_METAL_ADJ_ARRAYS: needs the adjoint's device record (DK_METAL_ADJ_DEVICE)")
+        text = adj_arrays_to_device(text, arrays.split(","))
     wpt = wpt_config(split)
     defs = "".join(f"#define WPT_{k.upper()} {v}\n" for k, v in wpt.items())
     if max(wpt.values()) > 1:
         defs += "#define DK_SIMD_BARRIER 1\n"
     if "DK_TERRAIN_INIT" in text:
         defs += "#ifndef DK_TERRAIN_INIT\n#define DK_TERRAIN_INIT {}  // (no terrain: set_terrain's data file defines it)\n#endif\n"
+    if "DK_TERRAIN_TMAT" in text:
+        defs += "#ifndef DK_TERRAIN_TMAT\n#define DK_TERRAIN_TMAT nullptr  // (no terrain material: set_terrain's data file)\n#endif\n"
     out = defs + '#include "prelude.metal"\n' + text
+    if "const device float* gcon_buf [[buffer(14)]]" in out:
+        out, n = re.subn(r"const constant float\* (cg[tw]);", r"const device float* \1;", out)
+        if n != 2:
+            raise ValueError("contact_grad: Adj's cgt, cgw")
+    if "simp = omsi;" in out:
+        out = terrain_material_pointers(out)
     Path(sys.argv[3]).write_text(out)
     print(f"{sys.argv[3]}: {len(out)} chars, {out.count(chr(10))} lines; {n_fn} functions, {n_ptr} pointer parameters templated, "
           f"{n_auto} local pointers -> auto, {cdefs.count('constant ')} constant arrays")

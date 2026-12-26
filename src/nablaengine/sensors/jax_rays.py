@@ -141,7 +141,7 @@ def cast(pos, rot, off, dirs, xpos=None, xquat=None, objects=None, max_distance=
          exclude_body=-1, backend=None, grad="none", min_cos=raygrad.MIN_COS, impl="fused"):
     """dist (B, N) (-1: none), id (B, N) int32 (raycore.ID_*), normal (B, N, 3) of rays from sensor frames pos (B, 3),
     rot (B, 3, 3) with offsets / unit directions (N, 3) in the sensor frame; xpos (B, nbody, 3) / xquat (B, nbody, 4):
-    the body poses (needed with robot meshes); objects (B, K, 15) or None. Traceable (jit); no gradient. cone_cs:
+    the body poses (needed with robot meshes); objects (B, K, 15) or None (boxes, capsules, spheres: raycore's object rows). Traceable (jit); no gradient. cone_cs:
     cone(dirs, off) when they are traced (default: computed from them, which must then be concrete). robot: False skips the
     robot's meshes (e.g. a terrain height scan); exclude_body: a body whose meshes are skipped (-1: none). backend:
     None (setup's), or "software" (the CUDA kernels, set up next to OptiX: better for a few rays per world, as a height

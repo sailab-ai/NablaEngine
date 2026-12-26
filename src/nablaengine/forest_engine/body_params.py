@@ -132,7 +132,7 @@ def check(m, params, foot_pairs, com_body, terrain=None, surrogate=False):
         if m.neq:
             raise ValueError("PhysicsParams invweight0='per_world': not with equality constraints (their inverse "
                              "weights stay the model's)")
-        if np.any(m.dof_frictionloss > 0):
+        if np.any(m.dof_frictionloss > 0) and not iw_mass(params):
             raise ValueError("PhysicsParams invweight0='per_world': not with frictionloss (its rows' invweight0 path "
                              "has no gradient yet)")
         if any(m.tendon_limited):
@@ -269,17 +269,29 @@ def _sub(src, a, b, n=1, what=""):
     return src.replace(a, b)
 
 
+def _zero(src, edit, key):
+    from nablaengine.features import hooks
+    a, b = edit
+    _sub(src, a, a, 1, "the adjoint's parameter cotangents zeroed")
+    return hooks.put(src, "world.load", b[len(a):], hooks.rank("world.load", key), 1, key)
+
+
 def inertial(src, part):
     """The body_inertial edits of the engine / host / kinematics text after world_params' torso edits."""
-    if part == "host":
-        return _sub(src, TORSO_LOAD_LINE, TORSO_LOAD_LINE + INERTIAL_LOAD_LINE, 3, "the host's torso loads")
-    if part == "kinematics":
-        src = _sub(src, "float qpos[NQ], qvel[NV], com[7];", "float qpos[NQ], qvel[NV], com[CIPW];", 2)
-        return _sub(src, TORSO_LOAD_LINE, TORSO_LOAD_LINE + INERTIAL_LOAD_LINE, 1, "the kinematics' torso loads")
+    from nablaengine.features import hooks
+    if part in ("host", "kinematics"):
+        if part == "kinematics":
+            src = _sub(src, "float qpos[NQ], qvel[NV], com[7];", "float qpos[NQ], qvel[NV], com[CIPW];", 2)
+        n = 3 if part == "host" else 1
+        _sub(src, TORSO_LOAD_LINE, TORSO_LOAD_LINE, n, f"the {part}'s torso loads")
+        return hooks.put(src, "world.load", INERTIAL_LOAD_LINE, hooks.rank("world.load", "body_params.inertial"), n,
+                         "body_inertial")
     src = _sub(src, "  float com[7], fric;", "  float com[CIPW], fric;", 3)
     src = _sub(src, BODY_IPOS_TORSO, BODY_IPOS_INERTIAL)
     src = _sub(src, *TORSO_PARAM_GUARD)
-    src = _sub(src, TORSO_LOAD_LINE, TORSO_LOAD_LINE + INERTIAL_LOAD_LINE, 1, "the adjoint's torso load")
+    _sub(src, TORSO_LOAD_LINE, TORSO_LOAD_LINE, 1, "the adjoint's torso load")
+    src = hooks.put(src, "world.load", INERTIAL_LOAD_LINE, hooks.rank("world.load", "body_params.inertial"), 1,
+                    "body_inertial")
     src = _sub(src, "__device__ void body_local_vjp(", COM_VJP + "__device__ void body_local_vjp(")
     return _sub(src, TORSO_GRAD_TAIL, TORSO_GRAD_TAIL + INERTIAL_GRAD)
 
@@ -345,7 +357,7 @@ def sole(src):
         raise RuntimeError("body_params: adj_contact_one not found")
     src = src[:i] + SOLE_VJP_DEVICE.lstrip("\n") + "\n" + src[i:]
     src = _sub(src, *SOLE_ADJ_STATE)
-    src = _sub(src, *SOLE_ADJ_ZERO)
+    src = _zero(src, SOLE_ADJ_ZERO, "body_params.sole")
     return _sub(src, *SOLE_ADJ_OUT)
 
 
@@ -924,7 +936,7 @@ def iw_grad(src, m, params):
     src = _sub(src, *IW_BATCH)
     src = _sub(src, *IW_LIMIT)
     src = _sub(src, *IW_ADJ_STATE)
-    src = _sub(src, *IW_ADJ_ZERO)
+    src = _zero(src, IW_ADJ_ZERO, "body_params.iw")
     dev = IW_GRAD_DEVICE_MASS if iw_mass(params) else IW_GRAD_DEVICE
     src = _sub(src, "__global__ void k_adjoint(", dev.lstrip("\n") + "\n__global__ void k_adjoint(")
     return _sub(src, *IW_ADJ_OUT)

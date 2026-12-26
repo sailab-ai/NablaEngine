@@ -325,9 +325,15 @@ def check(m, foot_pairs=None, com_body=COM_BODY, scope="engine"):
         "solreffriction / solimpfriction: scripts/forest/floss_check.py, docs/engines.md)",
         int((m.dof_frictionloss > 0).sum()), ("adjoint",))
 
-    medium = dict(density=float(m.opt.density), viscosity=float(m.opt.viscosity), wind=[float(x) for x in m.opt.wind])
-    add("H22", m.opt.density == 0 and m.opt.viscosity == 0 and not np.any(m.opt.wind), "error",
-        "no fluid forces (opt density, viscosity, wind 0)", medium)
+    from nablaengine.model import fluid as _fl
+    medium = dict(density=float(m.opt.density), viscosity=float(m.opt.viscosity), wind=[float(x) for x in m.opt.wind],
+                  linear=_fl.has_linear(m))
+    add("H22", not _fl.active(m), "error",
+        "no fluid forces (opt density, viscosity, wind 0; no linear drag numerics nablaengine_fluid_linear*)", medium)
+    big = _fl.describe_oversized(m) if _fl.active(m) else None
+    add("U11", big is None, "warn", "fluid forces: no body whose equivalent inertia box (MuJoCo's inertia-box fluid "
+        "model, nablaengine.model.fluid) is over twice its geometry's size (placeholder inertias make the drag of small "
+        "parts large, in MuJoCo too)", big)
     add("H23", m.opt.integrator == mujoco.mjtIntegrator.mjINT_IMPLICITFAST, "error", "implicitfast integrator",
         mujoco.mjtIntegrator(int(m.opt.integrator)).name)
     add("H24a", m.opt.solver == mujoco.mjtSolver.mjSOL_NEWTON, "error", "Newton solver",
@@ -464,8 +470,14 @@ def check_forest(m, foot_pairs=None, com_body=None):
             bad[body(b)] = "joint anchor off the body origin"
         elif jt != int(J.mjJNT_FREE) and m.qpos0[m.jnt_qposadr[j]] != 0:
             bad[body(b)] = "joint ref != 0 (the engine's angle is qpos)"
+    from nablaengine.model import fluid as _fl
+    t3 = dict(list(bad.items())[:8])
+    if _fl.active(m) and any(v == "0 joints" for v in bad.values()):
+        t3["why"] = ("fluid forces are on (H22): MuJoCo's fusestatic fuses no body then, so nablaengine.envs.convert."
+                     "to_engine leaves the jointless bodies; the cause is H22, not the bodies (to_engine(..., "
+                     "fluid='drop') removes the fluid forces, listed in its notes)")
     add("T3", not bad, "every body has exactly one joint: a free joint (tree roots only, no spring) or a hinge / slide "
-        "at the body origin with ref 0 (no welded, multi-joint or ball bodies)", dict(list(bad.items())[:8]))
+        "at the body origin with ref 0 (no welded, multi-joint or ball bodies)", t3)
 
     def nanc(b):
         k, n = parent[b], 0
@@ -477,7 +489,7 @@ def check_forest(m, foot_pairs=None, com_body=None):
     na_max = max((nanc(b) for b in range(1, nb)), default=0)
     from nablaengine._optional import FOREST, load
     _src = load("nablaengine.forest_engine", FOREST, "source")
-    add("T4", na_max <= _src.MAX_ANC, f"at most {_src.MAX_ANC} hinge / slide ancestors per body (c_anc)", na_max)
+    add("T4", na_max <= _src.MAX_ANC_DEEP, f"at most {_src.MAX_ANC_DEEP} hinge / slide ancestors per body (c_anc)", na_max)
 
     bad, seen = [], set()
     from nablaengine._optional import FOREST, load
@@ -561,8 +573,14 @@ def check_forest(m, foot_pairs=None, com_body=None):
             dict(n=len(fps), outside=sorted(set(fps) - set(range(m.npair)))[:8]))
 
     medium = dict(density=float(m.opt.density), viscosity=float(m.opt.viscosity), wind=[float(x) for x in m.opt.wind])
-    add("H22", m.opt.density == 0 and m.opt.viscosity == 0 and not np.any(m.opt.wind),
-        "no fluid forces (opt density, viscosity, wind 0)", medium)
+    flbad = load("nablaengine.forest_engine", FOREST, "fluid").problems(m)
+    add("H22", not flbad, "fluid forces (opt density, viscosity, wind): MuJoCo's inertia-box and ellipsoid "
+        "(geom fluidshape=\"ellipsoid\") models (forest_engine.fluid: forward and gradient; at most 128 dofs, beyond 64 "
+        "with nv128's dense factor of M; box chains of at most 128 dofs, ellipsoid chains of at most 32; no noslip)", dict(medium, problems=flbad[:4]))
+    big = _fl.describe_oversized(m) if _fl.active(m) else None
+    add("U11", big is None, "fluid forces: no body whose equivalent inertia box (MuJoCo's inertia-box fluid model, "
+        "nablaengine.model.fluid) is over twice its geometry's size (placeholder inertias make the drag of small parts "
+        "large, in MuJoCo too)", big, status="warn")
     add("T8", int(m.opt.integrator) in (int(mujoco.mjtIntegrator.mjINT_IMPLICITFAST),
                                         int(mujoco.mjtIntegrator.mjINT_EULER)),
         "implicitfast or Euler integrator", mujoco.mjtIntegrator(int(m.opt.integrator)).name)
@@ -570,8 +588,8 @@ def check_forest(m, foot_pairs=None, com_body=None):
         mujoco.mjtSolver(int(m.opt.solver)).name)
     nsbad = load("nablaengine.forest_engine", FOREST, "noslip").problems(m)
     add("T9", not nsbad and m.opt.disableactuator == 0, "no disabled actuator groups; noslip (opt.noslip_iterations "
-        "> 0) only where forest_engine.noslip takes it (pyramidal cone, no equality constraints or tendons, at most 31 "
-        "bodies and 64 dofs, islands on)", dict(noslip_iterations=int(m.opt.noslip_iterations),
+        "> 0) only where forest_engine.noslip takes it (pyramidal cone, no equality constraints, tendons or dof "
+        "frictionloss rows, at most 31 bodies and 64 dofs, islands on)", dict(noslip_iterations=int(m.opt.noslip_iterations),
                                                disableactuator=int(m.opt.disableactuator), noslip=nsbad[:4]))
     tendon = load("nablaengine.forest_engine", FOREST, "tendon")
     tbad = tendon.check(m)
@@ -584,8 +602,8 @@ def check_forest(m, foot_pairs=None, com_body=None):
     add("H25t", not [b for b in tbad if not b[1].startswith("spatial")],
         "tendons: fixed ones over hinge / slide joints with length0 0 (joint refs folded by the converter); limits (at most "
         f"{tendon.MAX_LIMITED} limited tendons, margin >= 0), stiffness with "
-        "its deadband, damping, armature, tendon equalities; no tendon frictionloss (forest_engine.tendon; tendon "
-        "actuators: T5)", dict(ntendon=int(m.ntendon), bad=[b for b in tbad if not b[1].startswith("spatial")][:8]))
+        "its deadband, damping, armature, frictionloss, tendon equalities (forest_engine.tendon; tendon actuators: "
+        "T5)", dict(ntendon=int(m.ntendon), bad=[b for b in tbad if not b[1].startswith("spatial")][:8]))
     equality = load("nablaengine.forest_engine", FOREST, "equality")
     eqbad = equality.check(m)
     add("H25e", not eqbad, "equality constraints: joint equalities (mjEQ_JOINT) between hinge / slide joints with ref 0, "

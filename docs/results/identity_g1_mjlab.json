@@ -855,6 +855,818 @@
     }
    }
   },
+  "sm_120 nvcc 12.4.131 ptxas 12.9.86 gcc 11.4.0 cuobjdump 12.9.82": {
+   "arch": "sm_120",
+   "toolchain": {
+    "nvcc": "12.4.131 (cuda_12.4.r12.4/compiler.34097967_0)",
+    "host": "gcc (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0",
+    "ptxas": "12.9.86 (cuda_12.9.r12.9/compiler.36037853_0)",
+    "cuobjdump": "12.9.82 (cuda_12.9.r12.9/compiler.36001619_0)"
+   },
+   "route": "ptxas",
+   "units": {
+    "ffi/dk_ffi.cu": {
+     "defines": [],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -Xcompiler -fPIC -I{jax_ffi_include} -c -o {out} {src}",
+     "L0": {
+      "source": "b48cd66477fd4c7cd7be81e36662ef9d05ac7379b73eec3c2de84f2c659e5f1c",
+      "defines": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "command": "86e42a20628938ec9c8a03baef7e95a6cceca0ac870abb0f97b4f7cf4dbd9406",
+      "source_bytes": 40300,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "bdeff7a89f50fb5f9e81f745c2bdb061604926246b5f8a612672d04a95c18972",
+      "host": "c7b55ff5b794e4625e10e7e434ca818420cdb90a165b1eb3d56bd84fc7ca6eb5"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "e0a3f36414321acd6375c86c410f780a89f26a4182beeaa90bee172d13834715",
+      "sass": "31981b0a9be5af9ed6a122c5e6ce83264b8a62595bec6ce49390a667525406db",
+      "sass_lines": 3072,
+      "resources": {
+       "_Z10k_diag_bwdiPKfS0_S0_S0_S0_Pi": {
+        "REG": 40,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[0]": 952,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z10k_diag_fwdiiiPKiPKfS2_S2_": {
+        "REG": 40,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[0]": 944,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z10k_last_fwdiPKii": {
+        "REG": 37,
+        "STACK": 0,
+        "SHARED": 1408,
+        "LOCAL": 0,
+        "CONSTANT[0]": 916,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z11k_diag_readPji": {
+        "REG": 16,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[0]": 908,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z11k_last_readPj": {
+        "REG": 14,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[0]": 904,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "29597c9fd4225af152af35ee93e615d767abad2cdb91c4a10622be900c3885e1"
+     }
+    },
+    "ffi/dk_kv0_n0.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=0"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=0 -c -o {out} {src}",
+     "L0": {
+      "source": "781af930680f49a6308f8c0041a19e0ff2104a462fddef62ef1eaf23c8b4f2a2",
+      "defines": "8c5065ef04151f5876cf2cd820bbacd4890982ba8f6943277f41b49d579e7c46",
+      "command": "ad0e8cd88773c0236a2278778c3f94f3674b299026d26634d8b2c8d610051f40",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "069490fab8ee01dbd65b1c9249c18f7c33be87481458ea1403178104acac22bc",
+      "host": "f8836f39872c9ef4fb7e7c8bf6cfe8264cda3e55389b033087d6d038478f82a8"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "c2f51be3226c5a30c2bc74d09c59858715b3d7c76b32ddc72cfb4cdc69e0b07d",
+      "sass": "aefd9a532d40e5fb3f6fc26f22b7d1420fbf2ab3772495d3b8b41c47edfdadb0",
+      "sass_lines": 18452,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 128,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 992,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "8cfbde36c2b7d986cd169558059f6d0a6725fbd8e1d6cf1b34e38c59485aca59"
+     }
+    },
+    "ffi/dk_kv0_n1.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=1"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=1 -c -o {out} {src}",
+     "L0": {
+      "source": "d67a451f60eea8cdf33cd8baaf77803202fd009afb1b4b9f2b916d026f10611e",
+      "defines": "8496c7924b10c76a488bb05ab64984020f312adf30f4f8f66ead3eeb20d7e16a",
+      "command": "4b9d69401438903950b56f13207f7fa728f1dcc883564df36c7791cb286480f2",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "7f0c17516aa85a9be2800e6d53d7aa3fa7825e77cb55377fe00d1b0dd6d85763",
+      "host": "59497167a2f21c6c6799b80dc08970d29ea77fa6e92e53d4e5d450b2c26212c1"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "0eb1f7bdaca8c2495c4ae434e30600e08153d6b94b82001b3855fa8e4f72f35b",
+      "sass": "a383ad5c99742f252b7b9fb4ba41bcd830a45ba5869b87b33c57e531180c5957",
+      "sass_lines": 18452,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 127,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 992,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "d3fe74d70b0f169a70de9577e73c1509c7e881553d52589e3e74555c9c26a67d"
+     }
+    },
+    "ffi/dk_kv0_n2.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=2"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=2 -c -o {out} {src}",
+     "L0": {
+      "source": "4d65f10c732ee1f433f657b44f68669337f7bde3027f30d40527bf04a53e61cb",
+      "defines": "3de37a4fad396da9e94b322e17df92c1b4a77b2d65a6c9402ffefabdbcd77572",
+      "command": "cc864bc841af6b5ab94cce94e339995ee1696c7f3353d5daa101bf51d9c4ccde",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "b37cefac600b25f7ca7f1fa979a16b61e5a3ba9b3d57c86625baf6e9deb77f0f",
+      "host": "f380b47d06cc731d2c1df2deff104893c8ff5006f520a0910cea1bfe72fd32c4"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "86e818c4b48c099a5d393859c50f9c8b664d49157622e3c4b3a278fdfd590be1",
+      "sass": "af4f5d17ef7f482f2ba228d142645f98e6efcd392c31cc0025d4f43aa5fe5f41",
+      "sass_lines": 18580,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 128,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 992,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "733f87f74ca5320141c5b9e80ff25ebd7cabad1f77193d4ec6569df5ac61357a"
+     }
+    },
+    "ffi/dk_kv0_n3.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=3",
+      "-DSPLIT_PRE_MINB=16"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=3 -DSPLIT_PRE_MINB=16 -c -o {out} {src}",
+     "L0": {
+      "source": "0fa1cd80f04f645bea90524f9e1587cfe10a93db382bc4560e0b25440a3c1ea3",
+      "defines": "e671eb1e5dd71147636c8ec9c4b95ca3e0e13790e1079ccad889181d266e6344",
+      "command": "db056ac0ab67c8ef054b60bf4a5af6bbce9178b87c6d8d0be248731edfefb423",
+      "source_bytes": 274569,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "127905c5cc8bafb4297152986dc69fd8dbf389440c155276e096c3c6ccf628cb",
+      "host": "82db57e4f6e6cd90a693f233ce394c4776a6279e03205b94f46acc94183fc078"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "db2e977b2036a0d503beecd3d8abb57ba40f9069266930986a22110a275af54e",
+      "sass": "be730112129fcd4fa7f3dc038ae84222783ec659c9cd250e7f5c5a0a25c6a07d",
+      "sass_lines": 96835,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>5k_kinEiPKfS1_S1_PfS2_S2_S2_S2_": {
+        "REG": 52,
+        "STACK": 0,
+        "SHARED": 10640,
+        "LOCAL": 0,
+        "CONSTANT[0]": 968,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>5k_preEiPKfS1_S1_S1_S1_iiPNS_4HandEPfS4_": {
+        "REG": 128,
+        "STACK": 32,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 976,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>6k_postEiPKfS1_S1_iiiPNS_4HandEPfS4_S4_PiS4_": {
+        "REG": 168,
+        "STACK": 32,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 992,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 127,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 992,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>9k_kin_vjpEiPKfS1_S1_S1_S1_S1_S1_S1_S1_S1_PfS2_": {
+        "REG": 65,
+        "STACK": 0,
+        "SHARED": 19216,
+        "LOCAL": 0,
+        "CONSTANT[0]": 1000,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>9k_substepEiPKfS1_S1_S1_S1_S1_iiPfS2_S2_PiS2_S2_": {
+        "REG": 253,
+        "STACK": 72,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 1008,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "ce46e1f67f6e6c495e02ab48c554b04465e8146970fec933a0e8e4f33aec4ed9"
+     }
+    },
+    "ffi/dk_kv1_n0.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=0"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=0 -c -o {out} {src}",
+     "L0": {
+      "source": "f893a518f373b05a5d0f3ad82eb74af8f6d697fcf6ec162cf6d3758aa3796ce0",
+      "defines": "b636d6162de2290328b33720293945e3c00a3a00bcfafc72516baf8081f335ca",
+      "command": "4af4aeef59c78af9e63af0348ef934e401d8d1b5506f06250ef63f77d6d86516",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "56ab045f039112ac2b2dab3c1d01bcf367a398cece0fea6572756240523371e8",
+      "host": "278ed232a4c4a3f7e1964d384cd12dde14ad7407e5e46907bf730a29cd354dc9"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "46fe8fcc470b4b451b83996d12ed2aee17c6f663714abd41be2ad1a06591dc84",
+      "sass": "f30f424db3635d574b5ff8a95fa67bac536e5f8e8d7340030524b5326b53c247",
+      "sass_lines": 18452,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 128,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 992,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "83420a8eaa05fb487d65e3a633206be011a679f81cd481bb860bc5b87bddbdd3"
+     }
+    },
+    "ffi/dk_kv1_n1.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=1"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=1 -c -o {out} {src}",
+     "L0": {
+      "source": "90f2f14e1c96f709b90a793d59d139c7752fcdbb707fb1c349f4eb4699cb4cac",
+      "defines": "864ddc919284bf728c1621eb8d2f6ac6359455773b4fc5ed672a11a32e3db05a",
+      "command": "756bf3c529a29b70987d485bba89a237a2f3fb9122b59bab9185275c0ce53cad",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "c96e2b593d3e9ff0d6cf748e91c5f6423ad04467b2fe8d7a3e24633e9022706e",
+      "host": "bf2dcac1d20aeee57330c9c585aee33a6f6acbb6a4078fe72efc30ce7e0cfca8"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "0980498cafa1582ed0c1e61eae8ab55f9da4f8c87f74415e9b8336c9928439aa",
+      "sass": "8be43795368bb8da75755fd3907f182774adfbe73506193ed53679e0d2819868",
+      "sass_lines": 18436,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 127,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 992,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "448854d36066f9134577ae63403ce42cf91cb6a2b2f3332b188b5750df254153"
+     }
+    },
+    "ffi/dk_kv1_n2.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=2"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=2 -c -o {out} {src}",
+     "L0": {
+      "source": "da14d54d568796138533d0abd63c3ebfe14d28124f333e2f4060756f92d6e7b8",
+      "defines": "77e92c03510ed52b83c99a40cebfbc00eda6f15edc494220a2e71dca8185340b",
+      "command": "5abc6f15855fe68182fbb47b8bfde807b4c0adefa235b5edfac0ac4c6cc076da",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "d31a0804e86d1072e5a28053e6eb12a9a954fb5f65355f53f58183608ac54613",
+      "host": "23466ef85d48dada3b71bac274571940da476dfd68e35a838b76cd7e308c5cc8"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "d70b872877b36e665854100ce23bd3273711249668d540812981fbf3c9f14c8c",
+      "sass": "596ab6c2ccc39729f608c2c723d79e30fbb4ff520c249ae14b5a52a555faeeed",
+      "sass_lines": 18580,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 128,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 992,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "5cca7c3198627e28caed761f3a0b70126a365d84ce1a1945b85c5ba92a43506f"
+     }
+    },
+    "ffi/dk_kv1_n3.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=3"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=3 -c -o {out} {src}",
+     "L0": {
+      "source": "cdc793719d071e57a63d72461e400c0ad3ed920485b865d827b34291fe42c9fb",
+      "defines": "4a6c1c9ef899dae62139137720055ce85353e4351365f87fe2482a50a1903b9e",
+      "command": "557f7dbaf2cc2f025d59d65a611f6b8aff811a81f31e6cc3f5c255bf73377478",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "f208c643b520e9bb3cc890d622152d781f7f2a137cbdedf3f504cd3c6f95a472",
+      "host": "a851410059eb938a0b7618619f629a07c0685228d26fe543b1e736ccb607cc60"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "d50fb6bb6c6d20ea36b73aa9c7713bcc94743f4a5b840721b9865f55c16749d8",
+      "sass": "a4a5d5fdea4633b29595d732753140d530a585b28ae5c8295886ec24b7eb6045",
+      "sass_lines": 18516,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 127,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 992,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "b48c46169af02c345fddc8078099d579a2f4c94a2b1b1173a1cd535d2b2d6cd5"
+     }
+    },
+    "ffi/dk_kv2_n0.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=0"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=0 -c -o {out} {src}",
+     "L0": {
+      "source": "0cd9b9b6f944671557a07560957a07ecf9d5d3b60a18f8ffdac8aff8f5479fdb",
+      "defines": "9fbdccbf13146828516685612cd41492c4848be2058da4931a471c4fa48cfbf4",
+      "command": "2e997a2bc4e81d031a1d1a466e6d5919f5b36fa6941a2e7d488beee7a0485985",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "f3568f3a6a4a85ba3855951cac75e1b583e0618c1e903ba14717a9fafaec4b53",
+      "host": "777c25ce23dc669ebf258bdd7b774e710beea6b16a64e1f378376310770b6fc5"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "d821cdfa5f1f25ea9e0345a1feeba53100acdfcca2ac12677b8b3d9e507ac7be",
+      "sass": "5c0e93045811ae1e82870cc18f44c37a17e4fa1940e8164b855b629db3a3aa15",
+      "sass_lines": 18612,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 128,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 996,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "36e4e8428fa7edcc7cbb329098286420e8be8d6cbb1bd0c6490c591ada31b3ad"
+     }
+    },
+    "ffi/dk_kv2_n1.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=1"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=1 -c -o {out} {src}",
+     "L0": {
+      "source": "eb7634f6a2a6cb8507452fe32a21add857a32b5d4c61cd39834f660cfc8e827b",
+      "defines": "96a0bc4d0e233aa82137f7195a191dffbd17c91b948c835146ee1fc0c40bbf1d",
+      "command": "d496c2379b161f78f26d72a55a258b76a3c60dc102a87034bc25f494aab9232c",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "0356d14a5aac7d3da290ff230508de0766dbc701bff941a44f98438ab9ac1db8",
+      "host": "43e1144cbb28ef5ddffc9710eec4ccaac3728c01e8d7ab50bda7d307e1dbb498"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "446b760dfefe2389303699614fae8d77bb02c12afcea71cc18135d5771d28528",
+      "sass": "ff25ed49e0f299f619878c5c86df86736bb69991854ff4a5763f5ecdae010ecc",
+      "sass_lines": 18580,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 128,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 996,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "08cb92a45c50bad7d01e75803d2791e87887305ac43298dbebde8688eda52c64"
+     }
+    },
+    "ffi/dk_kv2_n2.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=2"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=2 -c -o {out} {src}",
+     "L0": {
+      "source": "d12a21ddb2c25937e30c9b378e5d90a79a05d8ad4fa6879bd0988bf80002da98",
+      "defines": "bfe2a96c191113efd4f53042894fc90bd72226747007eaa5b42099f36b7ab29e",
+      "command": "17a04994a9e358d76591e2898dd5345568328d075c8a07c92f84e708c8d3fd45",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "448d7c6625775fb006752be369bf166d03494a5d307fa5f263467dec20f6a15c",
+      "host": "2cd38745d39eba507d0b655d0dd216ae6c449b3b39591bf1ad6c596231855c57"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "dbeeb42eba3409251996a9f5e17ab365a8a27133eb56b99798a0b512c8c048a2",
+      "sass": "e0109db7babef5029516f600722d75fea9fa736f249f1a9c553ef60b91719471",
+      "sass_lines": 18676,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 128,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 996,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "2912e459bc68780d3911fc41d3d52e983b4863fce2fe38e84cd28474b40d9e30"
+     }
+    },
+    "ffi/dk_kv2_n3.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=3"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=3 -c -o {out} {src}",
+     "L0": {
+      "source": "0f5211bfd786f202c63b76bfe86f0a72cd93b9c63e0216290a04fc4c0aa61039",
+      "defines": "4e1dfcf9a137e45eb66985b793f2db9c788c4456971ac032b65fc684981b454c",
+      "command": "33c53e0cdab7634c905255c9ad8f2d9b1bfd3ecb77ae341427b62b6d281bc55d",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "8e250e72435505dc7c60bc1cd71319037410bab31849cfb3b80671702a73ee59",
+      "host": "bb2e983200e8ecaecd01a74b61036e22a4a3243c5e0d7a00871f459468b7a198"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "ecee5d882411d18df832cbaf6652ce8522908e7421d9ba356a8fc16451d202b2",
+      "sass": "28797c783651178e47ec9d73928458a7d6fb97942f7e2182016aebe2b53c7090",
+      "sass_lines": 18676,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 128,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 996,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "de44463ee2bc299cf70d1e5d5e5f72304424f0eb5fa5c031c69f47e48878f9ed"
+     }
+    },
+    "check/step.cu": {
+     "defines": [
+      "-DSPLIT_PRE_MINB=16"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -DSPLIT_PRE_MINB=16 -o {out} {src}",
+     "L0": {
+      "source": "234c4104fa70ac4de4212d5dc62df7eb3753df2e402d96673d852b8878114647",
+      "defines": "5fa9f5bc4e0fecb6a9ec7265e06d6c5bd83dd3111fdbabb17ba000e065113443",
+      "command": "8ff03cfd933d45e0d442282adeb4d58a51cc34445ae2cbefc6523e6a4bbca1e8",
+      "source_bytes": 162234,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "f2c85084d24fc4f680784be65bc4d543168dfec990431497130991fdae781d56",
+      "host": "ac62b2c0a2b9c302aa21e762003ce9d2019f020e893696bd4cd702df062b6909"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "0239845d64898a93f0c14fc6985aff2f39e342f62b39be602063ea3e4d1ef558",
+      "sass": "97ceb0f4da4f6bc99eec33d84c0c5a482ec1336463d385aaf3f7e5e7207da604",
+      "sass_lines": 71690,
+      "resources": {
+       "_Z5k_preiPKfS0_S0_S0_S0_iiP4HandPfS3_": {
+        "REG": 128,
+        "STACK": 32,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 976,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z6k_postiPKfS0_S0_iiiP4HandPfS3_S3_PiS3_": {
+        "REG": 168,
+        "STACK": 32,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 992,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_substepiPKfS0_S0_S0_S0_S0_iiPfS1_S1_PiS1_S1_": {
+        "REG": 253,
+        "STACK": 72,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 1008,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "478fbff35897febed224eb4e6caed752eb7baa284bfd19a85ecfd4b40cd12b47"
+     }
+    },
+    "check/step_fused.cu": {
+     "defines": [
+      "-DDK_SPLIT=0",
+      "-DSPLIT_PRE_MINB=16"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -DDK_SPLIT=0 -DSPLIT_PRE_MINB=16 -o {out} {src}",
+     "L0": {
+      "source": "234c4104fa70ac4de4212d5dc62df7eb3753df2e402d96673d852b8878114647",
+      "defines": "0eb6989f52ad61304ee36c414c115fd72812273d5ed3a5fb47175018b24d92c0",
+      "command": "deb33971f158d90e6cf81b6576134d4ec5e94c5f95a35b542fd83fa502c61a9b",
+      "source_bytes": 162234,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "083467a2a49ea566a3aff2d6472137a9546ee9b5c22af682aee422fc38cb80a7",
+      "host": "b4a4324c0457c831d9f17f10e80ca1dd260f4ee2a8f170ee42ca267e0051a0e9"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "0239845d64898a93f0c14fc6985aff2f39e342f62b39be602063ea3e4d1ef558",
+      "sass": "97ceb0f4da4f6bc99eec33d84c0c5a482ec1336463d385aaf3f7e5e7207da604",
+      "sass_lines": 71690,
+      "resources": {
+       "_Z5k_preiPKfS0_S0_S0_S0_iiP4HandPfS3_": {
+        "REG": 128,
+        "STACK": 32,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 976,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z6k_postiPKfS0_S0_iiiP4HandPfS3_S3_PiS3_": {
+        "REG": 168,
+        "STACK": 32,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 992,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_substepiPKfS0_S0_S0_S0_S0_iiPfS1_S1_PiS1_S1_": {
+        "REG": 253,
+        "STACK": 72,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 1008,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "de33fb0f3f4370d8ba9dfe2d541b7ddea5e59b07d4f48cc58264d758ed9cbfd7"
+     }
+    },
+    "check/adj.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_STAGE=3",
+      "-DDK_ADJ_NORMAL=0",
+      "-DDK_ADJ_PARALLEL=0",
+      "-DSPLIT_PRE_MINB=16"
+     ],
+     "command": "nvcc -O3 -arch=compute_90 -code=sm_120 -std=c++17 -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_STAGE=3 -DDK_ADJ_NORMAL=0 -DDK_ADJ_PARALLEL=0 -DSPLIT_PRE_MINB=16 -o {out} {src}",
+     "L0": {
+      "source": "bfe94ffd48c4bb951211ee66a00cc8447a3b8f713be4ebe9563b5bb4031e7f3f",
+      "defines": "14b8572785f3a4ac98ca441d7450e06ed3b79e59caf569b9e91aa47737bef433",
+      "command": "3a95423b002c8fe3ca188d4101e2753f1281d09381ea180ace781057ccc34365",
+      "source_bytes": 262315,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "13c7da76cf78d4575b74ec47637910ced73a73a6a9a98b41ae1a495f232a59db",
+      "host": "2b2e4f97abcd42fa8af6b13fc4385bd7eb4266392fd6f3de80e0ef8021d70fae"
+     },
+     "L2": {
+      "route": "ptxas",
+      "ptx_virtual": "compute_90",
+      "ptx": "e87435d2d90e9f1ef616c6321e02a60a4f97154f5cf4acaaa592d4d59b40c7bf",
+      "sass": "470ba16ce1b8e6f6792f043fe67906cfc92c5a28fece883aed2a4c74efddbf56",
+      "sass_lines": 90141,
+      "resources": {
+       "_Z5k_preiPKfS0_S0_S0_S0_iiP4HandPfS3_": {
+        "REG": 128,
+        "STACK": 32,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 976,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z6k_postiPKfS0_S0_iiiP4HandPfS3_S3_PiS3_": {
+        "REG": 168,
+        "STACK": 32,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 992,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_adjointiiPKfS0_S0_S0_S0_PfS1_S1_PiS1_S0_": {
+        "REG": 128,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 992,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_substepiPKfS0_S0_S0_S0_S0_iiPfS1_S1_PiS1_S1_": {
+        "REG": 253,
+        "STACK": 72,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 1008,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "46d083050ddaea86b043b8ffb35a9ee6903410d0c0c91a79d1854b66615feaaf"
+     }
+    }
+   }
+  },
   "sm_70 nvcc 12.4.131 gcc 11.4.0 cuobjdump 12.8.55": {
    "arch": "sm_70",
    "toolchain": {
@@ -1638,6 +2450,841 @@
       "ptx_virtual": "compute_70",
       "ptx": "096305fdd26efc88f50c090bccc0b9777daf76657940a733ea9dcca5dcd21bb7",
       "sass": "c0b3b64a83e981bad8469b9f4e012efbc6dc4cbc6bb071236d8507bef74b9798",
+      "sass_lines": 87916,
+      "resources": {
+       "_Z5k_preiPKfS0_S0_S0_S0_iiP4HandPfS3_": {
+        "REG": 155,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 24,
+        "CONSTANT[0]": 432,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z6k_postiPKfS0_S0_iiiP4HandPfS3_S3_PiS3_": {
+        "REG": 168,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_adjointiiPKfS0_S0_S0_S0_PfS1_S1_PiS1_S0_": {
+        "REG": 134,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_substepiPKfS0_S0_S0_S0_S0_iiPfS1_S1_PiS1_S1_": {
+        "REG": 236,
+        "STACK": 72,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 464,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "46d083050ddaea86b043b8ffb35a9ee6903410d0c0c91a79d1854b66615feaaf"
+     }
+    }
+   }
+  },
+  "sm_70 nvcc 12.4.131 gcc 11.4.0 cuobjdump 12.9.82": {
+   "arch": "sm_70",
+   "toolchain": {
+    "nvcc": "12.4.131 (cuda_12.4.r12.4/compiler.34097967_0)",
+    "host": "gcc (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0",
+    "cuobjdump": "12.9.82 (cuda_12.9.r12.9/compiler.36001619_0)"
+   },
+   "route": "nvcc",
+   "units": {
+    "ffi/dk_ffi.cu": {
+     "defines": [],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -Xcompiler -fPIC -I{jax_ffi_include} -c -o {out} {src}",
+     "L0": {
+      "source": "b48cd66477fd4c7cd7be81e36662ef9d05ac7379b73eec3c2de84f2c659e5f1c",
+      "defines": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "command": "ef5d7e6eeb56974bb3226354d0d5897f9567dc16c001bdd2b82678d2c784f75e",
+      "source_bytes": 40300,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "fe99185205580efad32bcd8555a21eccb4a190cf5402eff1ec0e7efcff6bdde9",
+      "host": "c7b55ff5b794e4625e10e7e434ca818420cdb90a165b1eb3d56bd84fc7ca6eb5"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "363f259d1ff8bb147ae130ba047f4ef0f62029c5645eaf83df873f39decadd64",
+      "sass": "8c9429d81dfb92faafb2e9e57164df5b2b8c4fd32ec210dbdc2b3cfb79880050",
+      "sass_lines": 3135,
+      "resources": {
+       "_Z10k_diag_bwdiPKfS0_S0_S0_S0_Pi": {
+        "REG": 32,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 408,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z10k_diag_fwdiiiPKiPKfS2_S2_": {
+        "REG": 32,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 400,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z10k_last_fwdiPKii": {
+        "REG": 30,
+        "STACK": 0,
+        "SHARED": 384,
+        "LOCAL": 0,
+        "CONSTANT[0]": 372,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z11k_diag_readPji": {
+        "REG": 10,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[0]": 364,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z11k_last_readPj": {
+        "REG": 10,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[0]": 360,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "29597c9fd4225af152af35ee93e615d767abad2cdb91c4a10622be900c3885e1"
+     }
+    },
+    "ffi/dk_kv0_n0.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=0"
+     ],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=0 -c -o {out} {src}",
+     "L0": {
+      "source": "781af930680f49a6308f8c0041a19e0ff2104a462fddef62ef1eaf23c8b4f2a2",
+      "defines": "8c5065ef04151f5876cf2cd820bbacd4890982ba8f6943277f41b49d579e7c46",
+      "command": "1ed74a5ad3c7b90639c121250887cdf44d37209e7b099740415950f3e2dbf476",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "afd69b0fbe77747b5394123720a78037966c23501cb82a478e8661f046f33cb7",
+      "host": "f8836f39872c9ef4fb7e7c8bf6cfe8264cda3e55389b033087d6d038478f82a8"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "7466df6cc5dc475bb05023abb7e6ac5b3e6880f7eb4ef15e09ede853fa611d61",
+      "sass": "5203db6b741001d5c559c12a11b7e16f6f4c29d14691b46ad6078b6c2b76cd99",
+      "sass_lines": 18307,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 134,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "8cfbde36c2b7d986cd169558059f6d0a6725fbd8e1d6cf1b34e38c59485aca59"
+     }
+    },
+    "ffi/dk_kv0_n1.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=1"
+     ],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=1 -c -o {out} {src}",
+     "L0": {
+      "source": "d67a451f60eea8cdf33cd8baaf77803202fd009afb1b4b9f2b916d026f10611e",
+      "defines": "8496c7924b10c76a488bb05ab64984020f312adf30f4f8f66ead3eeb20d7e16a",
+      "command": "af237d2786ccad79165327253b24af5c8229aa866b1f7e8c4d9f4bfcbf65f0b7",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "c8122645dffcffef868640ad6909101b124e5b2e1e2e225bfc4ff275dd0eb03e",
+      "host": "59497167a2f21c6c6799b80dc08970d29ea77fa6e92e53d4e5d450b2c26212c1"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "2e776d9cc55ed153d466b8b54762713829abcfd77ace17c6b4a10e6b2258bbad",
+      "sass": "e7c4cf845c790d63432db8edb99e7dd507fff8ecfe2aeab642fcf3ca8ecf6b1a",
+      "sass_lines": 18227,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 134,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "d3fe74d70b0f169a70de9577e73c1509c7e881553d52589e3e74555c9c26a67d"
+     }
+    },
+    "ffi/dk_kv0_n2.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=2"
+     ],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=2 -c -o {out} {src}",
+     "L0": {
+      "source": "4d65f10c732ee1f433f657b44f68669337f7bde3027f30d40527bf04a53e61cb",
+      "defines": "3de37a4fad396da9e94b322e17df92c1b4a77b2d65a6c9402ffefabdbcd77572",
+      "command": "914c28a523e33b8e4ba8bc3cddfbab4d694131c4394f63983199b6876cf118bb",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "e0d7adf0885db096f2353baa762ddd9d10e70e96f4ec57abb521b9faef00976c",
+      "host": "f380b47d06cc731d2c1df2deff104893c8ff5006f520a0910cea1bfe72fd32c4"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "7a9b8438d7e04cc930e59adab1cab20e6b503e52368a174efed6967e15ee4221",
+      "sass": "6b8d36ce7eb4a012ec220d3db9389dfedb4b8a4076a9f89ebea816862ea85bf5",
+      "sass_lines": 18387,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 134,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "733f87f74ca5320141c5b9e80ff25ebd7cabad1f77193d4ec6569df5ac61357a"
+     }
+    },
+    "ffi/dk_kv0_n3.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=3"
+     ],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=3 -c -o {out} {src}",
+     "L0": {
+      "source": "0fa1cd80f04f645bea90524f9e1587cfe10a93db382bc4560e0b25440a3c1ea3",
+      "defines": "b4e3c82c3221f752fdf0b95556a74fab216a1db3d4ea53967d2af263ce5f931a",
+      "command": "898aa570351e8e0acaecda36c6d2f416c97af8ea2018bd9a0fb1fcfe905cd923",
+      "source_bytes": 274569,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "78a0728b49e6d78222b31a8f6b5206ad22881b9ad48b1362c3f0ca7ef7c2a2ab",
+      "host": "56d55f99f1280795d1898882a6361ebd70c99dcd95098403b882581c191f6672"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "57c4a03556bd3b0eb55357dbc65b39b24d776e3cc659b5c05da25276f0308da3",
+      "sass": "11480ddaea587aaaa28815b20eb14287a468ee30b1fc4f2d4534095eec392f5b",
+      "sass_lines": 95042,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>5k_kinEiPKfS1_S1_PfS2_S2_S2_S2_": {
+        "REG": 47,
+        "STACK": 0,
+        "SHARED": 9616,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 424,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>5k_preEiPKfS1_S1_S1_S1_iiPNS_4HandEPfS4_": {
+        "REG": 155,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 24,
+        "CONSTANT[0]": 432,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>6k_postEiPKfS1_S1_iiiPNS_4HandEPfS4_S4_PiS4_": {
+        "REG": 168,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 134,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>9k_kin_vjpEiPKfS1_S1_S1_S1_S1_S1_S1_S1_S1_PfS2_": {
+        "REG": 68,
+        "STACK": 0,
+        "SHARED": 18192,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 456,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>9k_substepEiPKfS1_S1_S1_S1_S1_iiPfS2_S2_PiS2_S2_": {
+        "REG": 236,
+        "STACK": 72,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 464,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "ce46e1f67f6e6c495e02ab48c554b04465e8146970fec933a0e8e4f33aec4ed9"
+     }
+    },
+    "ffi/dk_kv1_n0.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=0"
+     ],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=0 -c -o {out} {src}",
+     "L0": {
+      "source": "f893a518f373b05a5d0f3ad82eb74af8f6d697fcf6ec162cf6d3758aa3796ce0",
+      "defines": "b636d6162de2290328b33720293945e3c00a3a00bcfafc72516baf8081f335ca",
+      "command": "1f23c560898422b772784bb4ec3869a50972ebec4e5f3d0a65d96d970791289b",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "fc59207bfd52ee2ec849460853f54977ade458dca8d9508886685804f25c11ec",
+      "host": "278ed232a4c4a3f7e1964d384cd12dde14ad7407e5e46907bf730a29cd354dc9"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "81bef72a79dfecdf34516cb539a1deaeb9b64ae52db55e9ae3fab9fb06574c1e",
+      "sass": "c0ef93438be00683feea518fe27a82ad92a9714500df69ec3be2f83289e2e3ab",
+      "sass_lines": 18291,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 134,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "83420a8eaa05fb487d65e3a633206be011a679f81cd481bb860bc5b87bddbdd3"
+     }
+    },
+    "ffi/dk_kv1_n1.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=1"
+     ],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=1 -c -o {out} {src}",
+     "L0": {
+      "source": "90f2f14e1c96f709b90a793d59d139c7752fcdbb707fb1c349f4eb4699cb4cac",
+      "defines": "864ddc919284bf728c1621eb8d2f6ac6359455773b4fc5ed672a11a32e3db05a",
+      "command": "3a03f4575ec130331131e9cfe2ea8866e810399f5547073fc1a3fe30bd8e4279",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "a8e2101063cefd32e22a7a6146cd54c57d676459fb47bf8ca6976eff20a82103",
+      "host": "bf2dcac1d20aeee57330c9c585aee33a6f6acbb6a4078fe72efc30ce7e0cfca8"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "02d04ce765b07be976111ea018a5e59b594bb92e41fb923cd172c7f3e670aaf8",
+      "sass": "091f6e71e6a2651d2fab34fa0ef9bdd6d3a85081e4fb12b88a4d23b936595707",
+      "sass_lines": 18211,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 134,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "448854d36066f9134577ae63403ce42cf91cb6a2b2f3332b188b5750df254153"
+     }
+    },
+    "ffi/dk_kv1_n2.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=2"
+     ],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=2 -c -o {out} {src}",
+     "L0": {
+      "source": "da14d54d568796138533d0abd63c3ebfe14d28124f333e2f4060756f92d6e7b8",
+      "defines": "77e92c03510ed52b83c99a40cebfbc00eda6f15edc494220a2e71dca8185340b",
+      "command": "af04de791bc918e9c84f9299a2aae86bf5d26ec88a586137aa5283cbfd0942a9",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "d98d9eb74a44082e3e207959e86bc36e197945f807503291312c5d119a1694f1",
+      "host": "23466ef85d48dada3b71bac274571940da476dfd68e35a838b76cd7e308c5cc8"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "9ed186047ac0d7614e05af6946625fdc0eb23083e6185bf81792a9fa8c353ed1",
+      "sass": "f326155064e456a185b350f414c470c716469aaf7947e9385d6f588cf950a814",
+      "sass_lines": 18371,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 134,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "5cca7c3198627e28caed761f3a0b70126a365d84ce1a1945b85c5ba92a43506f"
+     }
+    },
+    "ffi/dk_kv1_n3.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=3"
+     ],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=3 -c -o {out} {src}",
+     "L0": {
+      "source": "cdc793719d071e57a63d72461e400c0ad3ed920485b865d827b34291fe42c9fb",
+      "defines": "4a6c1c9ef899dae62139137720055ce85353e4351365f87fe2482a50a1903b9e",
+      "command": "f8550e2abc3e799ea033b5235d7fb7838511c549c64e3cdf2efa7a3d03fe256f",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "03bd1123dd12175810f21de74272041bfd468f6749da5956229dc28c07364e24",
+      "host": "a851410059eb938a0b7618619f629a07c0685228d26fe543b1e736ccb607cc60"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "4af40d16865f79717fdc52856e0ceb57a157d63e816bbcf4614cc37f8a3617b8",
+      "sass": "c8ae7164a23e84098cbb07d415707097095d2c0e4218f638b6e29d81f4487c7b",
+      "sass_lines": 18371,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 134,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "b48c46169af02c345fddc8078099d579a2f4c94a2b1b1173a1cd535d2b2d6cd5"
+     }
+    },
+    "ffi/dk_kv2_n0.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=0"
+     ],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=0 -c -o {out} {src}",
+     "L0": {
+      "source": "0cd9b9b6f944671557a07560957a07ecf9d5d3b60a18f8ffdac8aff8f5479fdb",
+      "defines": "9fbdccbf13146828516685612cd41492c4848be2058da4931a471c4fa48cfbf4",
+      "command": "9ec66b55a74947d22381da79de6b433ad7d83b5fdb37965d48eba0281e4157e1",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "8e59d6638c7b74343a334dd016cc5debce011d85ee7ebaaa3b1f63671ae22c87",
+      "host": "777c25ce23dc669ebf258bdd7b774e710beea6b16a64e1f378376310770b6fc5"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "2dafc5226dd1e835d865079f11ebcb006f55fb28417e4d7d6c7457a22887e751",
+      "sass": "d73401c27171c0e5a12eb3cbe761aed407308b755219769c098937f6149ad299",
+      "sass_lines": 18451,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 135,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 452,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "36e4e8428fa7edcc7cbb329098286420e8be8d6cbb1bd0c6490c591ada31b3ad"
+     }
+    },
+    "ffi/dk_kv2_n1.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=1"
+     ],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=1 -c -o {out} {src}",
+     "L0": {
+      "source": "eb7634f6a2a6cb8507452fe32a21add857a32b5d4c61cd39834f660cfc8e827b",
+      "defines": "96a0bc4d0e233aa82137f7195a191dffbd17c91b948c835146ee1fc0c40bbf1d",
+      "command": "c664ba7ab1de4f46f23e107abbb127992d103c6a7a8d74b7bc3e1d4b4d157a04",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "86cd047534bd3a6afa4ccba46bc304c499f886f5d24dec615db489f84917db3d",
+      "host": "43e1144cbb28ef5ddffc9710eec4ccaac3728c01e8d7ab50bda7d307e1dbb498"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "3e78c75ba3ee5fccc744228320ee0e1c3a910076e02a889a026e62d5e528c9e2",
+      "sass": "f1ae88905bb5cdb3dac65330a6905ea14a46d07eb84430f331cdfbe9d0b8d5c0",
+      "sass_lines": 18371,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 135,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 452,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "08cb92a45c50bad7d01e75803d2791e87887305ac43298dbebde8688eda52c64"
+     }
+    },
+    "ffi/dk_kv2_n2.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=2"
+     ],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=2 -c -o {out} {src}",
+     "L0": {
+      "source": "d12a21ddb2c25937e30c9b378e5d90a79a05d8ad4fa6879bd0988bf80002da98",
+      "defines": "bfe2a96c191113efd4f53042894fc90bd72226747007eaa5b42099f36b7ab29e",
+      "command": "e4dabedba4890bbb55964c0517798a3761f1683100cf761cc61b58f33190a6a0",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "cae488402359e2057679c93d9b696e8741158dcad39e9123742170d372971376",
+      "host": "2cd38745d39eba507d0b655d0dd216ae6c449b3b39591bf1ad6c596231855c57"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "8af61dd07e7252152039c36fd32a5a5da37901ff28b89685be4db4374a7f3f2f",
+      "sass": "042fbf90f0409fdd26ec869f05331f5d097ca1ba6c2bdf2973ee89f29944097b",
+      "sass_lines": 18531,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 135,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 452,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "2912e459bc68780d3911fc41d3d52e983b4863fce2fe38e84cd28474b40d9e30"
+     }
+    },
+    "ffi/dk_kv2_n3.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=3"
+     ],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=3 -c -o {out} {src}",
+     "L0": {
+      "source": "0f5211bfd786f202c63b76bfe86f0a72cd93b9c63e0216290a04fc4c0aa61039",
+      "defines": "4e1dfcf9a137e45eb66985b793f2db9c788c4456971ac032b65fc684981b454c",
+      "command": "19d61d7d2c80723861b32e6261e283d7e4418885eb063a1eb41f330976640b79",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "ba647966767c1d408d9a87b0219936a4de98a8135f03c555668fab3e43d0b9b2",
+      "host": "bb2e983200e8ecaecd01a74b61036e22a4a3243c5e0d7a00871f459468b7a198"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "4cd6af52afd6503c9671c9817a1a2d8bb8d9ecc26b2331560b5c6dda4c497261",
+      "sass": "5135449000b6be5cc2d30fd0088cbe622170d32e4f693036f1f76f075d5628e2",
+      "sass_lines": 18515,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 135,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 452,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "de44463ee2bc299cf70d1e5d5e5f72304424f0eb5fa5c031c69f47e48878f9ed"
+     }
+    },
+    "check/step.cu": {
+     "defines": [],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -o {out} {src}",
+     "L0": {
+      "source": "234c4104fa70ac4de4212d5dc62df7eb3753df2e402d96673d852b8878114647",
+      "defines": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "command": "e39b106e0edaae538041ee8fcfe6f0cbe52c9ae7d50ce3cea9fd710a50f7cfef",
+      "source_bytes": 162234,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "31ba2bbb4e127684932de1266810eefdfd10598b4934181739cc54eca57f676a",
+      "host": "6175b0ce28920a2f662866aa533cd7e00c11c98faab23537c8f44832326a7a17"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "e121539b588fdd8bcfd110b6912fe772e6895b78c230aa7beab0875036054eec",
+      "sass": "149ec141c2ba397b9e26872dbb4dda938feed1311ab619d283f86bd852d20e35",
+      "sass_lines": 69625,
+      "resources": {
+       "_Z5k_preiPKfS0_S0_S0_S0_iiP4HandPfS3_": {
+        "REG": 155,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 24,
+        "CONSTANT[0]": 432,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z6k_postiPKfS0_S0_iiiP4HandPfS3_S3_PiS3_": {
+        "REG": 168,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_substepiPKfS0_S0_S0_S0_S0_iiPfS1_S1_PiS1_S1_": {
+        "REG": 236,
+        "STACK": 72,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 464,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "478fbff35897febed224eb4e6caed752eb7baa284bfd19a85ecfd4b40cd12b47"
+     }
+    },
+    "check/step_fused.cu": {
+     "defines": [
+      "-DDK_SPLIT=0"
+     ],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -DDK_SPLIT=0 -o {out} {src}",
+     "L0": {
+      "source": "234c4104fa70ac4de4212d5dc62df7eb3753df2e402d96673d852b8878114647",
+      "defines": "02f4e78ad3b9eb997cf08f15d533568eca2bb6ce27e33a4e000fdb8dfdb407d8",
+      "command": "3d1fdd7aed05764ae64fb5e22faac75e6696b8a0c9c46838ef862dbf83e7f761",
+      "source_bytes": 162234,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "1bf533ad492a2b1efa49acdbeb5d8dac67ef60b0f8da710964ee11c501266e86",
+      "host": "1a1308f5f77251a830a64309a948e807f37da13f6ff2a4cfbe16184a55135dbb"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "e121539b588fdd8bcfd110b6912fe772e6895b78c230aa7beab0875036054eec",
+      "sass": "149ec141c2ba397b9e26872dbb4dda938feed1311ab619d283f86bd852d20e35",
+      "sass_lines": 69625,
+      "resources": {
+       "_Z5k_preiPKfS0_S0_S0_S0_iiP4HandPfS3_": {
+        "REG": 155,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 24,
+        "CONSTANT[0]": 432,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z6k_postiPKfS0_S0_iiiP4HandPfS3_S3_PiS3_": {
+        "REG": 168,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_substepiPKfS0_S0_S0_S0_S0_iiPfS1_S1_PiS1_S1_": {
+        "REG": 236,
+        "STACK": 72,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 464,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "de33fb0f3f4370d8ba9dfe2d541b7ddea5e59b07d4f48cc58264d758ed9cbfd7"
+     }
+    },
+    "check/adj.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_STAGE=3",
+      "-DDK_ADJ_NORMAL=0",
+      "-DDK_ADJ_PARALLEL=0"
+     ],
+     "command": "nvcc -O3 -arch=sm_70 -std=c++17 -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_STAGE=3 -DDK_ADJ_NORMAL=0 -DDK_ADJ_PARALLEL=0 -o {out} {src}",
+     "L0": {
+      "source": "bfe94ffd48c4bb951211ee66a00cc8447a3b8f713be4ebe9563b5bb4031e7f3f",
+      "defines": "91289f0a7fe9915bd8396bcb1398b3073c5d38eca6dcf6a484a024f02ce828c6",
+      "command": "742e4ae6445d81f9d58e6402ffb13585e1b8d63c4a01658f2636da7dc8dea14d",
+      "source_bytes": 262315,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_70",
+      "device": "74b814d1fbace0cb92c044d60849526a37f7adebde13a20fe7a023ba094ed5f5",
+      "host": "9cffd557b5f332f157d6f7ce9c5dd46301fde4e47e9bcc9b09ed54ccdf6d0db9"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_70",
+      "ptx": "458d4c3954d1b78c3369a0d328918eab72dfb16081d393c6f4c07bae1e43f2a8",
+      "sass": "277174804964d32a398a516f8fbe0398c0bde720dbe8b0292b9a189378107b87",
       "sass_lines": 87916,
       "resources": {
        "_Z5k_preiPKfS0_S0_S0_S0_iiP4HandPfS3_": {
@@ -2525,6 +4172,841 @@
     }
    }
   },
+  "sm_86 nvcc 12.4.131 gcc 11.4.0 cuobjdump 12.9.82": {
+   "arch": "sm_86",
+   "toolchain": {
+    "nvcc": "12.4.131 (cuda_12.4.r12.4/compiler.34097967_0)",
+    "host": "gcc (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0",
+    "cuobjdump": "12.9.82 (cuda_12.9.r12.9/compiler.36001619_0)"
+   },
+   "route": "nvcc",
+   "units": {
+    "ffi/dk_ffi.cu": {
+     "defines": [],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -Xcompiler -fPIC -I{jax_ffi_include} -c -o {out} {src}",
+     "L0": {
+      "source": "b48cd66477fd4c7cd7be81e36662ef9d05ac7379b73eec3c2de84f2c659e5f1c",
+      "defines": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "command": "e935ed67436b767acf2d10834fc24fb6f142f0d4a10aafb4b9c55be74beccc29",
+      "source_bytes": 40300,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "b33dd895ecb9205c79a646f688f3c8146cbd89c839840d48cdbb7b2c9b09b44f",
+      "host": "c7b55ff5b794e4625e10e7e434ca818420cdb90a165b1eb3d56bd84fc7ca6eb5"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "9f948d92eeabf832ef494bedb513a3e58f97664b2d6a0a5abd8fa778fe9e9670",
+      "sass": "ffcc85f749bf10921a73b1ec0f03297ccbeaf0df4f35afbdb710b37b89c536de",
+      "sass_lines": 3087,
+      "resources": {
+       "_Z10k_diag_bwdiPKfS0_S0_S0_S0_Pi": {
+        "REG": 40,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 408,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z10k_diag_fwdiiiPKiPKfS2_S2_": {
+        "REG": 40,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 400,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z10k_last_fwdiPKii": {
+        "REG": 37,
+        "STACK": 0,
+        "SHARED": 384,
+        "LOCAL": 0,
+        "CONSTANT[0]": 372,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z11k_diag_readPji": {
+        "REG": 10,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[0]": 364,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z11k_last_readPj": {
+        "REG": 10,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[0]": 360,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "29597c9fd4225af152af35ee93e615d767abad2cdb91c4a10622be900c3885e1"
+     }
+    },
+    "ffi/dk_kv0_n0.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=0"
+     ],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=0 -c -o {out} {src}",
+     "L0": {
+      "source": "781af930680f49a6308f8c0041a19e0ff2104a462fddef62ef1eaf23c8b4f2a2",
+      "defines": "8c5065ef04151f5876cf2cd820bbacd4890982ba8f6943277f41b49d579e7c46",
+      "command": "b5974284d52782ae0909bf24df3a34ee2ab60a3e909cc9814aa0a2e8ede26e72",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "8d6454e5aac328251391c7fa6ece3b0324addc44ad189453ad26cc43605fdcb2",
+      "host": "f8836f39872c9ef4fb7e7c8bf6cfe8264cda3e55389b033087d6d038478f82a8"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "78c7b4332b3326792083ce18c9e9ed789854f7c55090486190142a689660f23b",
+      "sass": "8b22db6144ef3be743c6300ec37f4c9bd1f4912933b0ac2fa49d460078c81f3a",
+      "sass_lines": 17939,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 131,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "8cfbde36c2b7d986cd169558059f6d0a6725fbd8e1d6cf1b34e38c59485aca59"
+     }
+    },
+    "ffi/dk_kv0_n1.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=1"
+     ],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=1 -c -o {out} {src}",
+     "L0": {
+      "source": "d67a451f60eea8cdf33cd8baaf77803202fd009afb1b4b9f2b916d026f10611e",
+      "defines": "8496c7924b10c76a488bb05ab64984020f312adf30f4f8f66ead3eeb20d7e16a",
+      "command": "5f089d36903812d55e839dd93d53d32e29412a864cc557054166bea842dce4a5",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "4d11d3adef5bbbc6e44bb3ddfe59e1cce42405e059c6aa1e8d2fce9b1f0f918f",
+      "host": "59497167a2f21c6c6799b80dc08970d29ea77fa6e92e53d4e5d450b2c26212c1"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "9c5fb8238d4ea993c94159ede45c670c824492cf6c06232fe132a646a85bfae3",
+      "sass": "ae27286d0fec4d27bc0ea206d3dcbf4056c288ad1c319760cc5b78e1ffcd0b8e",
+      "sass_lines": 17891,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 131,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "d3fe74d70b0f169a70de9577e73c1509c7e881553d52589e3e74555c9c26a67d"
+     }
+    },
+    "ffi/dk_kv0_n2.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=2"
+     ],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=2 -c -o {out} {src}",
+     "L0": {
+      "source": "4d65f10c732ee1f433f657b44f68669337f7bde3027f30d40527bf04a53e61cb",
+      "defines": "3de37a4fad396da9e94b322e17df92c1b4a77b2d65a6c9402ffefabdbcd77572",
+      "command": "737c3a94e6a0ff9fbba60b23d3c3ff764376ce44bdd66c9cb8629ea6eb96520c",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "fb42e57f0d8652997ce68fdacf96868275ab9423d0f1557f5302941e30b4d09d",
+      "host": "f380b47d06cc731d2c1df2deff104893c8ff5006f520a0910cea1bfe72fd32c4"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "b82f715189aa6daf26cc0c40aae88a13c505893dc262add3dedbb1d3109e8eaf",
+      "sass": "de193596183766c2ca7b5122c53e21ca1d0a5e1847473871eb629eeffffc2225",
+      "sass_lines": 18003,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 131,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "733f87f74ca5320141c5b9e80ff25ebd7cabad1f77193d4ec6569df5ac61357a"
+     }
+    },
+    "ffi/dk_kv0_n3.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=3"
+     ],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=3 -c -o {out} {src}",
+     "L0": {
+      "source": "0fa1cd80f04f645bea90524f9e1587cfe10a93db382bc4560e0b25440a3c1ea3",
+      "defines": "b4e3c82c3221f752fdf0b95556a74fab216a1db3d4ea53967d2af263ce5f931a",
+      "command": "8529eea80e8b09c789f9231226f41729bc920547c5642706266063324d190a81",
+      "source_bytes": 274569,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "36e22f65fb4666dbe19a6bdfd783e7896a2d5f1137bfd100440555bb00dab600",
+      "host": "56d55f99f1280795d1898882a6361ebd70c99dcd95098403b882581c191f6672"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "43e1cb21e3ad7efc0ad29072e0239f9431d45c77199be16739a4135113c92adb",
+      "sass": "03dbbc1342b171369620c8a00b457f491566f1e59a4b296b6ecd2b286ca9dc4c",
+      "sass_lines": 91714,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>5k_kinEiPKfS1_S1_PfS2_S2_S2_S2_": {
+        "REG": 48,
+        "STACK": 0,
+        "SHARED": 9616,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 424,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>5k_preEiPKfS1_S1_S1_S1_iiPNS_4HandEPfS4_": {
+        "REG": 153,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 24,
+        "CONSTANT[0]": 432,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>6k_postEiPKfS1_S1_iiiPNS_4HandEPfS4_S4_PiS4_": {
+        "REG": 168,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 131,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>9k_kin_vjpEiPKfS1_S1_S1_S1_S1_S1_S1_S1_S1_PfS2_": {
+        "REG": 66,
+        "STACK": 0,
+        "SHARED": 18192,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 456,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>9k_substepEiPKfS1_S1_S1_S1_S1_iiPfS2_S2_PiS2_S2_": {
+        "REG": 240,
+        "STACK": 72,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 464,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "ce46e1f67f6e6c495e02ab48c554b04465e8146970fec933a0e8e4f33aec4ed9"
+     }
+    },
+    "ffi/dk_kv1_n0.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=0"
+     ],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=0 -c -o {out} {src}",
+     "L0": {
+      "source": "f893a518f373b05a5d0f3ad82eb74af8f6d697fcf6ec162cf6d3758aa3796ce0",
+      "defines": "b636d6162de2290328b33720293945e3c00a3a00bcfafc72516baf8081f335ca",
+      "command": "62af1076057d241a72a34322a69bcdc068f0f7865cb76c58d851cf7684ca8366",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "b76cbb5d386ee18547612b3b3007916d95993b4803ce2cb9fbb328762e89d48f",
+      "host": "278ed232a4c4a3f7e1964d384cd12dde14ad7407e5e46907bf730a29cd354dc9"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "759c56d0415c09a1713046db3035e8826b5c59659fabb014ca7d1dc14610ebe2",
+      "sass": "9dbaa51cf1abc82b025279bf7a61192c271ce44abd079c5e99655640596ad355",
+      "sass_lines": 17939,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 131,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "83420a8eaa05fb487d65e3a633206be011a679f81cd481bb860bc5b87bddbdd3"
+     }
+    },
+    "ffi/dk_kv1_n1.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=1"
+     ],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=1 -c -o {out} {src}",
+     "L0": {
+      "source": "90f2f14e1c96f709b90a793d59d139c7752fcdbb707fb1c349f4eb4699cb4cac",
+      "defines": "864ddc919284bf728c1621eb8d2f6ac6359455773b4fc5ed672a11a32e3db05a",
+      "command": "16371386177592b208fe7971c6f94f91e9e5b07c127fee1f27e5788bf4007009",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "b1f7aa48bf705283443b02e3af90de221044034fde55c1617e3403205fe0e34f",
+      "host": "bf2dcac1d20aeee57330c9c585aee33a6f6acbb6a4078fe72efc30ce7e0cfca8"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "110b93ea39bd26539785267836a17a437cbeff93a3ea278337abc427c1015945",
+      "sass": "ead531a885cb5448431d257a91738c0d02a12a55356cc281c77efec1afcd4ad8",
+      "sass_lines": 17875,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 131,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "448854d36066f9134577ae63403ce42cf91cb6a2b2f3332b188b5750df254153"
+     }
+    },
+    "ffi/dk_kv1_n2.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=2"
+     ],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=2 -c -o {out} {src}",
+     "L0": {
+      "source": "da14d54d568796138533d0abd63c3ebfe14d28124f333e2f4060756f92d6e7b8",
+      "defines": "77e92c03510ed52b83c99a40cebfbc00eda6f15edc494220a2e71dca8185340b",
+      "command": "2a1e2dfb9226305f87c4c517b9ac254d807a517bbbe4068efade2b4f83001a6b",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "7f11efc9de7278893bbc6c4dda23c3b791275a799a471fe2abfe132b672dd357",
+      "host": "23466ef85d48dada3b71bac274571940da476dfd68e35a838b76cd7e308c5cc8"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "abbc7cb429eaa5500b47c3f2c62f6ebbd807d1b947151e5be70e9eb94a32cc6e",
+      "sass": "3d7cde8b37001982ce175c3a316ef6c7d0dcbbaa0ca3f5975a06f5d082dc192d",
+      "sass_lines": 18003,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 131,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "5cca7c3198627e28caed761f3a0b70126a365d84ce1a1945b85c5ba92a43506f"
+     }
+    },
+    "ffi/dk_kv1_n3.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=3"
+     ],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=3 -c -o {out} {src}",
+     "L0": {
+      "source": "cdc793719d071e57a63d72461e400c0ad3ed920485b865d827b34291fe42c9fb",
+      "defines": "4a6c1c9ef899dae62139137720055ce85353e4351365f87fe2482a50a1903b9e",
+      "command": "c34eee572db41fb062eef6f722ebf111047c718b976d83f438f1922b6adda9dc",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "126fefaa5c50b53d3472391d81bc487e8eb931d0e99af5ec5a4bd8ac7f04bfb4",
+      "host": "a851410059eb938a0b7618619f629a07c0685228d26fe543b1e736ccb607cc60"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "2a4e9ab70c86e40b1efa2ab0f2084566b3d695fb5ab22524fbcae458f7e705eb",
+      "sass": "fa63ed05d9dd8fdfca152d816dc7524ce803cbbd95bd0a3da3b6bcc4cba9b219",
+      "sass_lines": 17987,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 131,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "b48c46169af02c345fddc8078099d579a2f4c94a2b1b1173a1cd535d2b2d6cd5"
+     }
+    },
+    "ffi/dk_kv2_n0.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=0"
+     ],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=0 -c -o {out} {src}",
+     "L0": {
+      "source": "0cd9b9b6f944671557a07560957a07ecf9d5d3b60a18f8ffdac8aff8f5479fdb",
+      "defines": "9fbdccbf13146828516685612cd41492c4848be2058da4931a471c4fa48cfbf4",
+      "command": "4420b45901656db97795243c9b98cbd26bab9eff87e6d852e0a54a3660ad9dd4",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "c37fcdbd6291c149f03d2be8c5c4ae28626b71456ff62d30e918d0b2051e057e",
+      "host": "777c25ce23dc669ebf258bdd7b774e710beea6b16a64e1f378376310770b6fc5"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "819f9d41877af7b1b92d27a150890f4c6ff47ea9c96779d73874c01074b8cf72",
+      "sass": "783617f146523c5ae258272832982c83e0ec3cbf22aa6e4a36d654d1b8dcc758",
+      "sass_lines": 18083,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 132,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 452,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "36e4e8428fa7edcc7cbb329098286420e8be8d6cbb1bd0c6490c591ada31b3ad"
+     }
+    },
+    "ffi/dk_kv2_n1.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=1"
+     ],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=1 -c -o {out} {src}",
+     "L0": {
+      "source": "eb7634f6a2a6cb8507452fe32a21add857a32b5d4c61cd39834f660cfc8e827b",
+      "defines": "96a0bc4d0e233aa82137f7195a191dffbd17c91b948c835146ee1fc0c40bbf1d",
+      "command": "12f1f6116cca366927fc710c41dd5d0f820988ae264522d4ec8b403901bf33bd",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "fefb79d312dda44d166500b93427de8d1a912941fbc348670bdf97689e34df1c",
+      "host": "43e1144cbb28ef5ddffc9710eec4ccaac3728c01e8d7ab50bda7d307e1dbb498"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "f9e2340388185f7fd81270b43736fdb3a2f44db2bd3c7999ceab9d12901f8450",
+      "sass": "69bb7df2cbe03e83e3ec38331e9d7728bb764371c149d5abd96409b48fc8ca19",
+      "sass_lines": 18019,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 132,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 452,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "08cb92a45c50bad7d01e75803d2791e87887305ac43298dbebde8688eda52c64"
+     }
+    },
+    "ffi/dk_kv2_n2.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=2"
+     ],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=2 -c -o {out} {src}",
+     "L0": {
+      "source": "d12a21ddb2c25937e30c9b378e5d90a79a05d8ad4fa6879bd0988bf80002da98",
+      "defines": "bfe2a96c191113efd4f53042894fc90bd72226747007eaa5b42099f36b7ab29e",
+      "command": "25967f5acf1cfbd839a5315f04a4a8d1dd272ac78e6b2a51be028173ef7a840b",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "e3c61526c152c51b16721ce52afbe481bb205151bc6eb58e0d2b4b7a717160de",
+      "host": "2cd38745d39eba507d0b655d0dd216ae6c449b3b39591bf1ad6c596231855c57"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "8c0a8f1a1f2af19a5ec889cb3c76a6e63e1fd0828e771b8d617d92aff3de1ef1",
+      "sass": "4310c9f5e74e4b4f6ab5bc9113cc90797093594c469c52697a5d75a5a09b8dca",
+      "sass_lines": 18147,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 132,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 452,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "2912e459bc68780d3911fc41d3d52e983b4863fce2fe38e84cd28474b40d9e30"
+     }
+    },
+    "ffi/dk_kv2_n3.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=3"
+     ],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=3 -c -o {out} {src}",
+     "L0": {
+      "source": "0f5211bfd786f202c63b76bfe86f0a72cd93b9c63e0216290a04fc4c0aa61039",
+      "defines": "4e1dfcf9a137e45eb66985b793f2db9c788c4456971ac032b65fc684981b454c",
+      "command": "a73ac2ad71923e2d40673615dc0edbd30d924c76e952b759417bb3e42f2e2412",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "e57221991cced99a84c59f76becc057051f53f31a07094b514f72d46d47dabe1",
+      "host": "bb2e983200e8ecaecd01a74b61036e22a4a3243c5e0d7a00871f459468b7a198"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "2a07dab3d2ab11c9ad6228720658d11777013a35eeb0782aaf68a2b37087be04",
+      "sass": "544b8f79b0346165182d2bf44ebcc6f0c6ba610ed6decdd3caa32300f51d6bf0",
+      "sass_lines": 18131,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 132,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 452,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "de44463ee2bc299cf70d1e5d5e5f72304424f0eb5fa5c031c69f47e48878f9ed"
+     }
+    },
+    "check/step.cu": {
+     "defines": [],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -o {out} {src}",
+     "L0": {
+      "source": "234c4104fa70ac4de4212d5dc62df7eb3753df2e402d96673d852b8878114647",
+      "defines": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "command": "3936dd3bf286061b93847d934ccb1e10253bfbf60707d5a3c70afd91322404e1",
+      "source_bytes": 162234,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "33fa0487c1e81090f0e6b13517fce4e5c8f8c203434d2354a00ef97c4ac23e2b",
+      "host": "6175b0ce28920a2f662866aa533cd7e00c11c98faab23537c8f44832326a7a17"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "991487738ea459b3feb4afc4d4566155e5040e5b909d1e719a13ddf2438570da",
+      "sass": "4528df7caed9e359ec658861d0273d8777d07eba3bfd2bfa63b47f201889cc92",
+      "sass_lines": 66809,
+      "resources": {
+       "_Z5k_preiPKfS0_S0_S0_S0_iiP4HandPfS3_": {
+        "REG": 153,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 24,
+        "CONSTANT[0]": 432,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z6k_postiPKfS0_S0_iiiP4HandPfS3_S3_PiS3_": {
+        "REG": 168,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_substepiPKfS0_S0_S0_S0_S0_iiPfS1_S1_PiS1_S1_": {
+        "REG": 240,
+        "STACK": 72,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 464,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "478fbff35897febed224eb4e6caed752eb7baa284bfd19a85ecfd4b40cd12b47"
+     }
+    },
+    "check/step_fused.cu": {
+     "defines": [
+      "-DDK_SPLIT=0"
+     ],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -DDK_SPLIT=0 -o {out} {src}",
+     "L0": {
+      "source": "234c4104fa70ac4de4212d5dc62df7eb3753df2e402d96673d852b8878114647",
+      "defines": "02f4e78ad3b9eb997cf08f15d533568eca2bb6ce27e33a4e000fdb8dfdb407d8",
+      "command": "4801dd55f6019ca8cb615cd45055eaa3e48f15d9443e78682b23af7c96040103",
+      "source_bytes": 162234,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "7f63d068f0dac40552904bbef1d81f5b8431ba5dbcabc3321cb6eed3dde1c77b",
+      "host": "1a1308f5f77251a830a64309a948e807f37da13f6ff2a4cfbe16184a55135dbb"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "991487738ea459b3feb4afc4d4566155e5040e5b909d1e719a13ddf2438570da",
+      "sass": "4528df7caed9e359ec658861d0273d8777d07eba3bfd2bfa63b47f201889cc92",
+      "sass_lines": 66809,
+      "resources": {
+       "_Z5k_preiPKfS0_S0_S0_S0_iiP4HandPfS3_": {
+        "REG": 153,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 24,
+        "CONSTANT[0]": 432,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z6k_postiPKfS0_S0_iiiP4HandPfS3_S3_PiS3_": {
+        "REG": 168,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_substepiPKfS0_S0_S0_S0_S0_iiPfS1_S1_PiS1_S1_": {
+        "REG": 240,
+        "STACK": 72,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 464,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "de33fb0f3f4370d8ba9dfe2d541b7ddea5e59b07d4f48cc58264d758ed9cbfd7"
+     }
+    },
+    "check/adj.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_STAGE=3",
+      "-DDK_ADJ_NORMAL=0",
+      "-DDK_ADJ_PARALLEL=0"
+     ],
+     "command": "nvcc -O3 -arch=sm_86 -std=c++17 -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_STAGE=3 -DDK_ADJ_NORMAL=0 -DDK_ADJ_PARALLEL=0 -o {out} {src}",
+     "L0": {
+      "source": "bfe94ffd48c4bb951211ee66a00cc8447a3b8f713be4ebe9563b5bb4031e7f3f",
+      "defines": "91289f0a7fe9915bd8396bcb1398b3073c5d38eca6dcf6a484a024f02ce828c6",
+      "command": "142eef445a1e7b337aa15a4dbcd6ff802350a6b894d226456078f88aba568777",
+      "source_bytes": 262315,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_86",
+      "device": "24b28565e5ab72d957c579c0443c1f09f4fccfbef97247b82f38898973725c9c",
+      "host": "9cffd557b5f332f157d6f7ce9c5dd46301fde4e47e9bcc9b09ed54ccdf6d0db9"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_86",
+      "ptx": "beb316ffc49ae3137f2b66bc32686cdc6d8540050a3a4941b4d48fe8928a19f1",
+      "sass": "e2ade7523d3da78e7f4d6867e8203bc2f94fc3431c5b08f71851b4eb8408349d",
+      "sass_lines": 84748,
+      "resources": {
+       "_Z5k_preiPKfS0_S0_S0_S0_iiP4HandPfS3_": {
+        "REG": 153,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 24,
+        "CONSTANT[0]": 432,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z6k_postiPKfS0_S0_iiiP4HandPfS3_S3_PiS3_": {
+        "REG": 168,
+        "STACK": 32,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_adjointiiPKfS0_S0_S0_S0_PfS1_S1_PiS1_S0_": {
+        "REG": 131,
+        "STACK": 288,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 8,
+        "CONSTANT[0]": 448,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_substepiPKfS0_S0_S0_S0_S0_iiPfS1_S1_PiS1_S1_": {
+        "REG": 240,
+        "STACK": 72,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[2]": 16,
+        "CONSTANT[0]": 464,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "46d083050ddaea86b043b8ffb35a9ee6903410d0c0c91a79d1854b66615feaaf"
+     }
+    }
+   }
+  },
   "sm_90 nvcc 12.4.131 gcc 11.4.0 cuobjdump 12.8.55": {
    "arch": "sm_90",
    "toolchain": {
@@ -3339,12 +5821,827 @@
      }
     }
    }
+  },
+  "sm_90 nvcc 12.4.131 gcc 11.4.0 cuobjdump 12.9.82": {
+   "arch": "sm_90",
+   "toolchain": {
+    "nvcc": "12.4.131 (cuda_12.4.r12.4/compiler.34097967_0)",
+    "host": "gcc (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0",
+    "cuobjdump": "12.9.82 (cuda_12.9.r12.9/compiler.36001619_0)"
+   },
+   "route": "nvcc",
+   "units": {
+    "ffi/dk_ffi.cu": {
+     "defines": [],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -Xcompiler -fPIC -I{jax_ffi_include} -c -o {out} {src}",
+     "L0": {
+      "source": "b48cd66477fd4c7cd7be81e36662ef9d05ac7379b73eec3c2de84f2c659e5f1c",
+      "defines": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "command": "2fb0c46a5f80c13f277a7368ce336964329a92b6e69c03702d16088216e2d478",
+      "source_bytes": 40300,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "bdeff7a89f50fb5f9e81f745c2bdb061604926246b5f8a612672d04a95c18972",
+      "host": "c7b55ff5b794e4625e10e7e434ca818420cdb90a165b1eb3d56bd84fc7ca6eb5"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "e0a3f36414321acd6375c86c410f780a89f26a4182beeaa90bee172d13834715",
+      "sass": "d1890db1d05818e59982e5ceace8795892c22d0ba3792e988b90320f288ff2ce",
+      "sass_lines": 3055,
+      "resources": {
+       "_Z10k_diag_bwdiPKfS0_S0_S0_S0_Pi": {
+        "REG": 31,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[0]": 584,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z10k_diag_fwdiiiPKiPKfS2_S2_": {
+        "REG": 32,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[0]": 576,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z10k_last_fwdiPKii": {
+        "REG": 29,
+        "STACK": 0,
+        "SHARED": 1408,
+        "LOCAL": 0,
+        "CONSTANT[0]": 548,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z11k_diag_readPji": {
+        "REG": 16,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[0]": 540,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z11k_last_readPj": {
+        "REG": 14,
+        "STACK": 0,
+        "SHARED": 0,
+        "LOCAL": 0,
+        "CONSTANT[0]": 536,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "29597c9fd4225af152af35ee93e615d767abad2cdb91c4a10622be900c3885e1"
+     }
+    },
+    "ffi/dk_kv0_n0.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=0"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=0 -c -o {out} {src}",
+     "L0": {
+      "source": "781af930680f49a6308f8c0041a19e0ff2104a462fddef62ef1eaf23c8b4f2a2",
+      "defines": "8c5065ef04151f5876cf2cd820bbacd4890982ba8f6943277f41b49d579e7c46",
+      "command": "f85905216880a3df1792c3988e2c164600a71b07501279d6fea476948e6ef2fd",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "069490fab8ee01dbd65b1c9249c18f7c33be87481458ea1403178104acac22bc",
+      "host": "f8836f39872c9ef4fb7e7c8bf6cfe8264cda3e55389b033087d6d038478f82a8"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "c2f51be3226c5a30c2bc74d09c59858715b3d7c76b32ddc72cfb4cdc69e0b07d",
+      "sass": "188efcee873c43a26304a846aa66ed0110e6f176bc430312f119bd4f222bb129",
+      "sass_lines": 18755,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 126,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 624,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "8cfbde36c2b7d986cd169558059f6d0a6725fbd8e1d6cf1b34e38c59485aca59"
+     }
+    },
+    "ffi/dk_kv0_n1.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=1"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=1 -c -o {out} {src}",
+     "L0": {
+      "source": "d67a451f60eea8cdf33cd8baaf77803202fd009afb1b4b9f2b916d026f10611e",
+      "defines": "8496c7924b10c76a488bb05ab64984020f312adf30f4f8f66ead3eeb20d7e16a",
+      "command": "5db807ff39884e525b63300d988b0c0876c60e4b33d2d1851881e9976b988c35",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "7f0c17516aa85a9be2800e6d53d7aa3fa7825e77cb55377fe00d1b0dd6d85763",
+      "host": "59497167a2f21c6c6799b80dc08970d29ea77fa6e92e53d4e5d450b2c26212c1"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "0eb1f7bdaca8c2495c4ae434e30600e08153d6b94b82001b3855fa8e4f72f35b",
+      "sass": "53f5a0f18f36c602afc455682d86463bc5cd9ed2a063727a0befdbacb3517b6e",
+      "sass_lines": 18691,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 126,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 624,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "d3fe74d70b0f169a70de9577e73c1509c7e881553d52589e3e74555c9c26a67d"
+     }
+    },
+    "ffi/dk_kv0_n2.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=2"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=2 -c -o {out} {src}",
+     "L0": {
+      "source": "4d65f10c732ee1f433f657b44f68669337f7bde3027f30d40527bf04a53e61cb",
+      "defines": "3de37a4fad396da9e94b322e17df92c1b4a77b2d65a6c9402ffefabdbcd77572",
+      "command": "ab6a811a16cb51df8bab257a3a54af1cffba1a454a04adeaac8c58435d89a5bc",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "b37cefac600b25f7ca7f1fa979a16b61e5a3ba9b3d57c86625baf6e9deb77f0f",
+      "host": "f380b47d06cc731d2c1df2deff104893c8ff5006f520a0910cea1bfe72fd32c4"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "86e818c4b48c099a5d393859c50f9c8b664d49157622e3c4b3a278fdfd590be1",
+      "sass": "7340bec28230aded5ad3a82188c2ddd6eb350e3819c5c14771a4cbd344cefd52",
+      "sass_lines": 18819,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 126,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 624,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "733f87f74ca5320141c5b9e80ff25ebd7cabad1f77193d4ec6569df5ac61357a"
+     }
+    },
+    "ffi/dk_kv0_n3.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=0",
+      "-DDK_ADJ_NORMAL=3",
+      "-DSPLIT_PRE_MINB=16",
+      "-DSPLIT_POST_MAXNREG=128"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=0 -DDK_ADJ_NORMAL=3 -DSPLIT_PRE_MINB=16 -DSPLIT_POST_MAXNREG=128 -c -o {out} {src}",
+     "L0": {
+      "source": "0fa1cd80f04f645bea90524f9e1587cfe10a93db382bc4560e0b25440a3c1ea3",
+      "defines": "d32fc80a3d7cb55cb51301f93e645800196ac21fba6b4810de6df06c1a533764",
+      "command": "86028e178ce650c70f75068d9716df76756f0e241d72c8e3a3ef705c1a0b685a",
+      "source_bytes": 274569,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "619486eb8a32431454cde1db876ca89e9835c1e897443fb991ea57f626c368ee",
+      "host": "5443d5e90d9a9940fef25e017c65ac3612e84cfe32935128eb9bbffcfc750046"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "133b39a339ace4b9b18f20831e4254c5420b276097c08bda98471f44bd659ca4",
+      "sass": "9b949d0ceac2f2cef3b9db8f4d9344a5d8a15cf4c71e2cad3ef5fdf2bd1bccd6",
+      "sass_lines": 100386,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>5k_kinEiPKfS1_S1_PfS2_S2_S2_S2_": {
+        "REG": 48,
+        "STACK": 0,
+        "SHARED": 10640,
+        "LOCAL": 0,
+        "CONSTANT[0]": 600,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>5k_preEiPKfS1_S1_S1_S1_iiPNS_4HandEPfS4_": {
+        "REG": 128,
+        "STACK": 32,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 608,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>6k_postEiPKfS1_S1_iiiPNS_4HandEPfS4_S4_PiS4_": {
+        "REG": 128,
+        "STACK": 64,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 624,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 126,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 624,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>9k_kin_vjpEiPKfS1_S1_S1_S1_S1_S1_S1_S1_S1_PfS2_": {
+        "REG": 65,
+        "STACK": 0,
+        "SHARED": 19216,
+        "LOCAL": 0,
+        "CONSTANT[0]": 632,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_ZN45_GLOBAL__N_<MODULE>9k_substepEiPKfS1_S1_S1_S1_S1_iiPfS2_S2_PiS2_S2_": {
+        "REG": 255,
+        "STACK": 72,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 640,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "98ca6b3e77808a7a5302d267e890d8771869ad79de6dae5363d2420f8ac9938e"
+     }
+    },
+    "ffi/dk_kv1_n0.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=0"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=0 -c -o {out} {src}",
+     "L0": {
+      "source": "f893a518f373b05a5d0f3ad82eb74af8f6d697fcf6ec162cf6d3758aa3796ce0",
+      "defines": "b636d6162de2290328b33720293945e3c00a3a00bcfafc72516baf8081f335ca",
+      "command": "aa928c12ef680de617bda85190abade4dd8201d5c1558c2c54090d1158fa9aee",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "56ab045f039112ac2b2dab3c1d01bcf367a398cece0fea6572756240523371e8",
+      "host": "278ed232a4c4a3f7e1964d384cd12dde14ad7407e5e46907bf730a29cd354dc9"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "46fe8fcc470b4b451b83996d12ed2aee17c6f663714abd41be2ad1a06591dc84",
+      "sass": "539229a08670fda31eddc68dfdb1946bd8f1988aadf257a7468db4dd1631fcfa",
+      "sass_lines": 18755,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 126,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 624,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "83420a8eaa05fb487d65e3a633206be011a679f81cd481bb860bc5b87bddbdd3"
+     }
+    },
+    "ffi/dk_kv1_n1.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=1"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=1 -c -o {out} {src}",
+     "L0": {
+      "source": "90f2f14e1c96f709b90a793d59d139c7752fcdbb707fb1c349f4eb4699cb4cac",
+      "defines": "864ddc919284bf728c1621eb8d2f6ac6359455773b4fc5ed672a11a32e3db05a",
+      "command": "2b1d8b0cf792b4d6e2edc90ab5093bddbd409b583be7da06dc9ed5c47ac4b130",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "c96e2b593d3e9ff0d6cf748e91c5f6423ad04467b2fe8d7a3e24633e9022706e",
+      "host": "bf2dcac1d20aeee57330c9c585aee33a6f6acbb6a4078fe72efc30ce7e0cfca8"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "0980498cafa1582ed0c1e61eae8ab55f9da4f8c87f74415e9b8336c9928439aa",
+      "sass": "3b5bb502938d334877e9cd35bf0c5b8b3c06a8c9eb4c40b117f00b3508196043",
+      "sass_lines": 18691,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 126,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 624,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "448854d36066f9134577ae63403ce42cf91cb6a2b2f3332b188b5750df254153"
+     }
+    },
+    "ffi/dk_kv1_n2.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=2"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=2 -c -o {out} {src}",
+     "L0": {
+      "source": "da14d54d568796138533d0abd63c3ebfe14d28124f333e2f4060756f92d6e7b8",
+      "defines": "77e92c03510ed52b83c99a40cebfbc00eda6f15edc494220a2e71dca8185340b",
+      "command": "2cb2145b3a98769cc0b146e78b7b352bf27f157c16171b87f1095ff6c9ad204a",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "d31a0804e86d1072e5a28053e6eb12a9a954fb5f65355f53f58183608ac54613",
+      "host": "23466ef85d48dada3b71bac274571940da476dfd68e35a838b76cd7e308c5cc8"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "d70b872877b36e665854100ce23bd3273711249668d540812981fbf3c9f14c8c",
+      "sass": "db04f52153babd9c8157a177e67eef11e28c31137c63bca6b2bb14fee7482e37",
+      "sass_lines": 18819,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 126,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 624,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "5cca7c3198627e28caed761f3a0b70126a365d84ce1a1945b85c5ba92a43506f"
+     }
+    },
+    "ffi/dk_kv1_n3.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_NORMAL=3"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_NORMAL=3 -c -o {out} {src}",
+     "L0": {
+      "source": "cdc793719d071e57a63d72461e400c0ad3ed920485b865d827b34291fe42c9fb",
+      "defines": "4a6c1c9ef899dae62139137720055ce85353e4351365f87fe2482a50a1903b9e",
+      "command": "766cd5ab0ca7f87a8d36c48c8d249f0f1325debf00d1a35241c502ac8e1aa543",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "f208c643b520e9bb3cc890d622152d781f7f2a137cbdedf3f504cd3c6f95a472",
+      "host": "a851410059eb938a0b7618619f629a07c0685228d26fe543b1e736ccb607cc60"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "d50fb6bb6c6d20ea36b73aa9c7713bcc94743f4a5b840721b9865f55c16749d8",
+      "sass": "bf9f9262655ee8b45bb2f447601a4c92eacb791e871e6a75e70c3bd037c5c686",
+      "sass_lines": 18803,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_": {
+        "REG": 126,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 624,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "b48c46169af02c345fddc8078099d579a2f4c94a2b1b1173a1cd535d2b2d6cd5"
+     }
+    },
+    "ffi/dk_kv2_n0.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=0"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=0 -c -o {out} {src}",
+     "L0": {
+      "source": "0cd9b9b6f944671557a07560957a07ecf9d5d3b60a18f8ffdac8aff8f5479fdb",
+      "defines": "9fbdccbf13146828516685612cd41492c4848be2058da4931a471c4fa48cfbf4",
+      "command": "83fa8f6566ffd47e3c5cb8adf47245d82da82df391ecd1c1b1cf742d7ba2eb1a",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "f3568f3a6a4a85ba3855951cac75e1b583e0618c1e903ba14717a9fafaec4b53",
+      "host": "777c25ce23dc669ebf258bdd7b774e710beea6b16a64e1f378376310770b6fc5"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "d821cdfa5f1f25ea9e0345a1feeba53100acdfcca2ac12677b8b3d9e507ac7be",
+      "sass": "6e5d737b283cb20c2bdddabfb325f08fc842f8cdacdf9355685d05f13813d1b0",
+      "sass_lines": 18899,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 127,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 628,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "36e4e8428fa7edcc7cbb329098286420e8be8d6cbb1bd0c6490c591ada31b3ad"
+     }
+    },
+    "ffi/dk_kv2_n1.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=1"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=1 -c -o {out} {src}",
+     "L0": {
+      "source": "eb7634f6a2a6cb8507452fe32a21add857a32b5d4c61cd39834f660cfc8e827b",
+      "defines": "96a0bc4d0e233aa82137f7195a191dffbd17c91b948c835146ee1fc0c40bbf1d",
+      "command": "b94c1608569ccefc81f48511e8e238d23e71ad80ab0bddbfd9aba7ce6e752cb7",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "0356d14a5aac7d3da290ff230508de0766dbc701bff941a44f98438ab9ac1db8",
+      "host": "43e1144cbb28ef5ddffc9710eec4ccaac3728c01e8d7ab50bda7d307e1dbb498"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "446b760dfefe2389303699614fae8d77bb02c12afcea71cc18135d5771d28528",
+      "sass": "835334831cc0acbe8cff426f66653a3f1a01fbaff196c2497156fa61a70721d7",
+      "sass_lines": 18835,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 127,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 628,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "08cb92a45c50bad7d01e75803d2791e87887305ac43298dbebde8688eda52c64"
+     }
+    },
+    "ffi/dk_kv2_n2.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=2"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=2 -c -o {out} {src}",
+     "L0": {
+      "source": "d12a21ddb2c25937e30c9b378e5d90a79a05d8ad4fa6879bd0988bf80002da98",
+      "defines": "bfe2a96c191113efd4f53042894fc90bd72226747007eaa5b42099f36b7ab29e",
+      "command": "5d65f25506ad30fc09cd6f69336ba93fb120c92eaa11dbbb4bb6b69a547bb104",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "448d7c6625775fb006752be369bf166d03494a5d307fa5f263467dec20f6a15c",
+      "host": "2cd38745d39eba507d0b655d0dd216ae6c449b3b39591bf1ad6c596231855c57"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "dbeeb42eba3409251996a9f5e17ab365a8a27133eb56b99798a0b512c8c048a2",
+      "sass": "19137264d71e9c9a29df7a324744edbb31051464d356961030b3b71b4d641528",
+      "sass_lines": 18979,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 127,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 628,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "2912e459bc68780d3911fc41d3d52e983b4863fce2fe38e84cd28474b40d9e30"
+     }
+    },
+    "ffi/dk_kv2_n3.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=2",
+      "-DDK_ADJ_NORMAL=3"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -Xcompiler -fPIC -DDK_ADJ_CLAMP_KV=2 -DDK_ADJ_NORMAL=3 -c -o {out} {src}",
+     "L0": {
+      "source": "0f5211bfd786f202c63b76bfe86f0a72cd93b9c63e0216290a04fc4c0aa61039",
+      "defines": "4e1dfcf9a137e45eb66985b793f2db9c788c4456971ac032b65fc684981b454c",
+      "command": "6ab3ed5748cd6eed2f0fd8c449becdc67853257cc61d98fb3bdacdde89a2fa61",
+      "source_bytes": 239285,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "8e250e72435505dc7c60bc1cd71319037410bab31849cfb3b80671702a73ee59",
+      "host": "bb2e983200e8ecaecd01a74b61036e22a4a3243c5e0d7a00871f459468b7a198"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "ecee5d882411d18df832cbaf6652ce8522908e7421d9ba356a8fc16451d202b2",
+      "sass": "2f18334964ed2ff8e04997448b9b85286d57d91d2ddf9f5ebc5c1cf9514c3856",
+      "sass_lines": 18979,
+      "resources": {
+       "_ZN45_GLOBAL__N_<MODULE>9k_adjointEiiPKfS1_S1_S1_S1_PfS2_S2_PiS2_S1_f": {
+        "REG": 127,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 628,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "de44463ee2bc299cf70d1e5d5e5f72304424f0eb5fa5c031c69f47e48878f9ed"
+     }
+    },
+    "check/step.cu": {
+     "defines": [
+      "-DSPLIT_PRE_MINB=16",
+      "-DSPLIT_POST_MAXNREG=128"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -DSPLIT_PRE_MINB=16 -DSPLIT_POST_MAXNREG=128 -o {out} {src}",
+     "L0": {
+      "source": "234c4104fa70ac4de4212d5dc62df7eb3753df2e402d96673d852b8878114647",
+      "defines": "3f92ac96bc0cf68afc715de90b69d7eeec3387a006525d9b8baeeb78100a4ee9",
+      "command": "936e574e563efe37751eb1c9d51c3b8988f0fea412b2ec3d2fb5fb16c1c46f6e",
+      "source_bytes": 162234,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "03c234bffa5668482f67908f7bd0f37e8ec6a0e5812ba954ec5ebcc2ecd5265b",
+      "host": "0f00560e9b438e413d388ac00fa408920ecf654ce0e7588580b2f48e798ccd8e"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "7a472e2cef3b9ced9460a3ec8403282decccb16f3cb0065eb7ee4a57d6ff2fb8",
+      "sass": "28e65f2429514d92f7d91ca8939df2590cddcc0196d4f11e6f0fe0f5d6d919e4",
+      "sass_lines": 74713,
+      "resources": {
+       "_Z5k_preiPKfS0_S0_S0_S0_iiP4HandPfS3_": {
+        "REG": 128,
+        "STACK": 32,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 608,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z6k_postiPKfS0_S0_iiiP4HandPfS3_S3_PiS3_": {
+        "REG": 128,
+        "STACK": 64,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 624,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_substepiPKfS0_S0_S0_S0_S0_iiPfS1_S1_PiS1_S1_": {
+        "REG": 255,
+        "STACK": 72,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 640,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "14546751b0cbdf777b602aa977dff7289bc6a81d59695f52451d6f65c33fe161"
+     }
+    },
+    "check/step_fused.cu": {
+     "defines": [
+      "-DDK_SPLIT=0",
+      "-DSPLIT_PRE_MINB=16",
+      "-DSPLIT_POST_MAXNREG=128"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -DDK_SPLIT=0 -DSPLIT_PRE_MINB=16 -DSPLIT_POST_MAXNREG=128 -o {out} {src}",
+     "L0": {
+      "source": "234c4104fa70ac4de4212d5dc62df7eb3753df2e402d96673d852b8878114647",
+      "defines": "a2222227a64eeaac026d4ef42a85decd2c0e2c59f78bc364f539d6fd96fd6d78",
+      "command": "06cd3279a1139e7028d03a3c50ff4755980f3106f9f036d5fe921d90cc650718",
+      "source_bytes": 162234,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "694746fcb2c4f1d876052556ff9a323d7d908575e0131c989623a16c76ba824e",
+      "host": "46d6bfb19cc804158009459484953d13ce9b0c4d135aae410280af5cee2111f0"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "7a472e2cef3b9ced9460a3ec8403282decccb16f3cb0065eb7ee4a57d6ff2fb8",
+      "sass": "28e65f2429514d92f7d91ca8939df2590cddcc0196d4f11e6f0fe0f5d6d919e4",
+      "sass_lines": 74713,
+      "resources": {
+       "_Z5k_preiPKfS0_S0_S0_S0_iiP4HandPfS3_": {
+        "REG": 128,
+        "STACK": 32,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 608,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z6k_postiPKfS0_S0_iiiP4HandPfS3_S3_PiS3_": {
+        "REG": 128,
+        "STACK": 64,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 624,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_substepiPKfS0_S0_S0_S0_S0_iiPfS1_S1_PiS1_S1_": {
+        "REG": 255,
+        "STACK": 72,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 640,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "6867b5e4b196945be96a031048e47c9492fba0f4f2668b47f37d893afbc4262a"
+     }
+    },
+    "check/adj.cu": {
+     "defines": [
+      "-DDK_ADJ_CLAMP_KV=1",
+      "-DDK_ADJ_STAGE=3",
+      "-DDK_ADJ_NORMAL=0",
+      "-DDK_ADJ_PARALLEL=0",
+      "-DSPLIT_PRE_MINB=16",
+      "-DSPLIT_POST_MAXNREG=128"
+     ],
+     "command": "nvcc -O3 -arch=sm_90 -std=c++17 -DDK_ADJ_CLAMP_KV=1 -DDK_ADJ_STAGE=3 -DDK_ADJ_NORMAL=0 -DDK_ADJ_PARALLEL=0 -DSPLIT_PRE_MINB=16 -DSPLIT_POST_MAXNREG=128 -o {out} {src}",
+     "L0": {
+      "source": "bfe94ffd48c4bb951211ee66a00cc8447a3b8f713be4ebe9563b5bb4031e7f3f",
+      "defines": "c9a36b43c0c048bb254f904c7ad6f6da6e9cbdcf8c92033e1c149300220c8534",
+      "command": "d35f2e849ea8fc9f7d8c1babe1973b49582caadc1d7d246603b75ad6d63dda6e",
+      "source_bytes": 262315,
+      "consts": "695812e392a4ce393d462b8b89efd54f1d564371a37c2ded41d6e542515c4c80",
+      "consts_count": 3230
+     },
+     "L1": {
+      "virtual": "compute_90",
+      "device": "4da3935bd37475c119cf1f21c178ac6ca1b9337606c1bf2c24f94873cd11214e",
+      "host": "ee1c0a3472f297fc3ff5a8b4266eeb0586ca1bdc0a7e7788a233bb5f01ff9fce"
+     },
+     "L2": {
+      "route": "nvcc",
+      "ptx_virtual": "compute_90",
+      "ptx": "afd6dd08ecb7e17a3c5e9ce8912198907aeaed02fe9823ae40eecf808b452075",
+      "sass": "a9092f6a309bc9acb131f7b8bcbc495ac521f0f6e52818d5a795ef4bc951294d",
+      "sass_lines": 93468,
+      "resources": {
+       "_Z5k_preiPKfS0_S0_S0_S0_iiP4HandPfS3_": {
+        "REG": 128,
+        "STACK": 32,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 608,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z6k_postiPKfS0_S0_iiiP4HandPfS3_S3_PiS3_": {
+        "REG": 128,
+        "STACK": 64,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 624,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_adjointiiPKfS0_S0_S0_S0_PfS1_S1_PiS1_S0_": {
+        "REG": 126,
+        "STACK": 288,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 624,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       },
+       "_Z9k_substepiPKfS0_S0_S0_S0_S0_iiPfS1_S1_PiS1_S1_": {
+        "REG": 255,
+        "STACK": 72,
+        "SHARED": 1024,
+        "LOCAL": 0,
+        "CONSTANT[0]": 640,
+        "TEXTURE": 0,
+        "SURFACE": 0,
+        "SAMPLER": 0
+       }
+      },
+      "host": "258707d7741978345b24a071e2c4e3c143e3bf39aa0d246b3c9f9475b0895572"
+     }
+    }
+   }
   }
  },
  "provenance": {
-  "date": "2026-11-13T20:28:43Z",
+  "date": "2026-12-25T16:03:10Z",
   "nablaengine": {
-   "version": "0.2.0",
+   "version": "1.1.0",
    "commit": null,
    "dirty": null,
    "commit_note": "a revision before this repository's history: not recorded"

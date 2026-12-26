@@ -108,6 +108,22 @@ Hit ids: `id >> 24` is the category (0 terrain box, 1 terrain heightfield, 2 flo
 Measured against MuJoCo C's `mj_ray` (float64) on mjlab's rough terrain with the G1's meshes and box objects: hit
 agreement 1.0, distance error median 1.3e-7.
 
+### Capsules, spheres and the object pool
+
+Object rows can also be capsules and spheres. `raycore.object_rows` builds rows from MuJoCo geom sizes and types, and
+`raycore.pool_rows` builds them for an object pool ([api.md](api.md), "Object pool") from the pool body's pose; a slot
+that is off is left out. Box rows are unchanged.
+
+```python
+from nablaengine.sensors import raycore as rc
+rows = rc.object_rows(jnp, pos, rot, size, types)   # (B, K, 3), (B, K, 3, 3), geom_size, types 6 / 3 / 2
+pool = rc.pool_rows(jnp, slots.reshape(B, -1), P.pool_types(), xpos[:, body], xquat[:, body])
+out = sens(xpos, xquat, jnp.concatenate([objects, pool], 1))
+```
+
+Segmentation ids, normals, the height scan and first-order gradients work as for boxes. The OptiX backend has not
+been run with capsule or sphere rows.
+
 ## Object geometry
 
 `nablaengine.object_geometry.ObjectGeometry` returns the scene's object and terrain geometry per world from the
@@ -147,7 +163,8 @@ jax.grad(loss, argnums=(0, 1, 2))(xpos, xquat, objects)      # then the kinemati
   smoothed by a Gaussian, so edges and silhouettes give a bounded, nonzero gradient. The forward image is still exact.
   The LiDAR has no smoothed mode (it falls back to `"first_order"`).
 - `grad_impl="fused"` (default) is a fused CUDA backward; `grad_impl="xla"` gives the same gradients in XLA, with
-  forward mode (`jax.jvp`) too.
+  forward mode (`jax.jvp`) too. The fused backward sums in a fixed order (no float atomics), so its gradients are
+  bitwise the same from run to run, and the JAX and PyTorch gradients are bitwise equal.
 - PyTorch: `SceneRays.cast(..., grad="first_order")` and `SceneRays.cast_image(spec, value_fn, sigma, ...)`.
 
 Measured (first order, against float64 central differences of `mj_ray`): median relative error 3e-8 to 2.3e-7 per

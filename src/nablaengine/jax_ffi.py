@@ -21,7 +21,7 @@ import numpy as np
 import nablaengine
 from nablaengine import cuda, fixtures, provenance
 from nablaengine.model import capability
-from nablaengine import engines
+from nablaengine import compat, engines
 from nablaengine.g1_engine import adjoint, kinematics as g1_kin
 
 ITERATIONS, SUBSTEPS, CLAMP_KV, NORMAL = 10, 4, 0, 3
@@ -34,7 +34,7 @@ NONFINITE_SHIFT = 16
 DIAG = ("fwd_calls", "fwd_worlds", "fwd_unsupported_worlds", "fwd_iteration_limit_worlds", "tape_records",
         "refact_records", "nonconv_records", "singular_records", "bwd_calls", "bwd_rows", "nonfinite_rows",
         "nonfinite_qpos_rows", "nonfinite_qvel_rows", "nonfinite_ctrl_rows", "nonfinite_cotangent_rows",
-        "replay_mismatch_worlds", "fwd_contact_overflow_worlds", "fwd_row_overflow_worlds")
+        "replay_mismatch_worlds", "fwd_contact_overflow_worlds", "fwd_row_overflow_worlds", "fwd_nonfinite_worlds")
 OVERFLOW_CONTACTS, OVERFLOW_ROWS = 4, 16
 _OVERFLOW_WARN = [os.environ.get("DK_OVERFLOW_WARN", "0") not in ("", "0")]
 LAST = ("worlds", "contacts", "contacts_max", "rows_max")
@@ -187,10 +187,18 @@ __device__ __forceinline__ void diag_add(int k, unsigned v) {
   if ((threadIdx.x & 31) == 0 && v) atomicAdd(&g_diag[k], (unsigned long long)v);
 }
 
-// after the forward: info (nw, 4) of k_substep, the tape (null for dk_step) for its records' flags
-__global__ void k_diag_fwd(int nw, int nsub, int iterations, const int* info, const float* tape) {
-  unsigned unsup = 0, lim = 0, refact = 0, nonconv = 0, sing = 0, ocon = 0, orow = 0;
+// after the forward: info (nw, 4) of k_substep, the tape (null for dk_step) for its records' flags, the output qpos'
+// (nw, NQ) and qvel' (nw, NV) (null: not counted) for the worlds with a NaN / inf in either
+__global__ void k_diag_fwd(int nw, int nsub, int iterations, const int* info, const float* tape, const float* qo,
+                           const float* vo) {
+  unsigned unsup = 0, lim = 0, refact = 0, nonconv = 0, sing = 0, ocon = 0, orow = 0, nonfin = 0;
   for (int w = blockIdx.x * blockDim.x + threadIdx.x; w < nw; w += gridDim.x * blockDim.x) {
+    if (qo && vo) {
+      bool ok = true;
+      for (int i = 0; i < NQ; i++) ok &= isfinite(qo[(size_t)w * NQ + i]);
+      for (int i = 0; i < NV; i++) ok &= isfinite(vo[(size_t)w * NV + i]);
+      nonfin += !ok;
+    }
     unsup += info[4 * w + 3] != 0;
     ocon += (info[4 * w + 3] & OVERFLOW_CONTACTS) != 0; orow += (info[4 * w + 3] & OVERFLOW_ROWS) != 0;
     lim += info[4 * w] >= iterations;
@@ -203,6 +211,7 @@ __global__ void k_diag_fwd(int nw, int nsub, int iterations, const int* info, co
   diag_add(D_FWD_UNSUPPORTED_WORLDS, unsup); diag_add(D_FWD_ITERATION_LIMIT_WORLDS, lim);
   diag_add(D_REFACT_RECORDS, refact); diag_add(D_NONCONV_RECORDS, nonconv); diag_add(D_SINGULAR_RECORDS, sing);
   diag_add(D_FWD_CONTACT_OVERFLOW_WORLDS, ocon); diag_add(D_FWD_ROW_OVERFLOW_WORLDS, orow);
+  diag_add(D_FWD_NONFINITE_WORLDS, nonfin);
   if (blockIdx.x == 0 && threadIdx.x == 0) {
     atomicAdd(&g_diag[D_FWD_CALLS], 1ull); atomicAdd(&g_diag[D_FWD_WORLDS], (unsigned long long)nw);
     if (tape) atomicAdd(&g_diag[D_TAPE_RECORDS], (unsigned long long)nw * nsub);
@@ -406,7 +415,8 @@ static ffi::Error forward_impl(cudaStream_t st, ffi::ScratchAllocator& scratch, 
               kin[1]->typed_data(), kin[2]->typed_data(), kin[3]->typed_data(), kin[4]->typed_data());
     if (rc) return cuda_error((cudaError_t)rc, "k_kin launch");
   }
-  k_diag_fwd<<<diag_grid(B), 256, 0, st>>>((int)B, substeps, iterations, info->typed_data(), tp);
+  k_diag_fwd<<<diag_grid(B), 256, 0, st>>>((int)B, substeps, iterations, info->typed_data(), tp, qo->typed_data(),
+                                            vo->typed_data());
   ffi::Error rd = cuda_error(cudaGetLastError(), "k_diag_fwd launch");
   if (rd.failure()) return rd;
   k_last_fwd<<<1, 1024, 0, st>>>((int)B, info->typed_data(), last_slot(B));
@@ -800,27 +810,9 @@ def com_layout(m, terrain=None, params=None):
     engine by default, the words are then read and ignored); then the engine's extras: fixtures (the forest engine:
     7 words per fixture group, translation and quaternion relative to the exported placement) or objects (a terrain
     build's object slots, nablaengine.terrain); then each per-world parameter field (params.<field>,
-    nablaengine.params)."""
-    out, o = {"com_offset": (0, 3)}, 3
-    if engines.is_forest(m):
-        from nablaengine._optional import FOREST, load
-        fstep = load("nablaengine.forest_engine", FOREST, "step")
-        nfix = fstep.com_words(m) - 3
-        if nfix:
-            out["fixtures"], o = (3, nfix), 3 + nfix
-    if terrain is not None and terrain.com_words() > 3:
-        from nablaengine import terrain as _terrain
-        nobj = _terrain.OBJ_WORDS * int(terrain.objects)
-        out["objects"], o = (o, nobj), o + nobj
-        nvel = terrain.com_words() - 3 - nobj - terrain.material_words()
-        if nvel:
-            out["object_velocity"], o = (o, nvel), o + nvel
-        if terrain.material_words():
-            out["object_material"], o = (o, terrain.material_words()), o + terrain.material_words()
-    if params:
-        for f, (off, w) in params.layout(m.nv).items():
-            out[f"params.{f}"] = (o + off, w)
-    return out
+    nablaengine.params). The words are allocated by nablaengine.features (Layout.com())."""
+    from nablaengine import features
+    return features.layout(m, terrain=terrain, params=params, domains=("com",)).com()
 
 
 def _model(model_dir=None, model=None, foot_pairs=None, com_body=None):
@@ -895,6 +887,37 @@ def con_width(info, substeps):
     return (int(substeps) if cf["mode"] == "substeps" else 1) * mc * cw + (int(substeps) * nf * 6 + nf if nf else 0)
 
 
+SPLIT_CAP_VAR = "DK_FOREST_SPLIT_CAP"
+
+
+def split_capacity():
+    """$DK_FOREST_SPLIT_CAP: "NC,NR" sets the forest engine's k_post shared-memory capacity (forest_engine.step
+    SPLIT_NCON / SPLIT_NEFC) to NC contacts and NR constraint rows, each clamped to the build's capacity (max_contacts,
+    max_rows): a world whose contacts and rows of the substep fit runs k_post on the state in shared memory, the others
+    on the full-capacity state in global memory, as with the default (32 / 128 when the contact capacity is at most 64,
+    the full capacity from 65 to 128 contacts, 128 / min(rows, 576) above: forest_engine.step._split_cap_header). Raising it on models whose worlds mostly exceed 32 / 128 (e.g. tabletop scenes) puts them
+    on the shared-memory path; lowering it on models above 64 contacts raises k_post's worlds per SM. The same code
+    either way, so the results are bitwise those of the default build. Unset or empty: the
+    default (the build's text and options unchanged). Part of the build (the forward unit's -D options), so it keys the
+    library cache. Returns (NC, NR) or None. The state must stay within the device's 48 KB of shared memory per block
+    without an opt-in: the forward launch fails beyond it."""
+    v = (os.environ.get(SPLIT_CAP_VAR) or "").strip()
+    if not v:
+        return None
+    try:
+        nc, nr = (int(x) for x in v.split(","))
+    except ValueError:
+        raise ValueError(f"${SPLIT_CAP_VAR}={v!r}: two integers NC,NR (contacts, constraint rows)") from None
+    if nc < 1 or nr < 1:
+        raise ValueError(f"${SPLIT_CAP_VAR}={v!r}: NC and NR at least 1")
+    return nc, nr
+
+
+def _split_cap_info(fwd_defines):
+    d = {o.split("=")[0][2:]: int(o.split("=")[1]) for o in fwd_defines if o.startswith(("-DSPLIT_NCON=", "-DSPLIT_NEFC="))}
+    return {"split_capacity": [d["SPLIT_NCON"], d["SPLIT_NEFC"]]} if len(d) == 2 else {}
+
+
 LATENCY_VAR = "DK_FOREST_LATENCY"
 
 
@@ -908,6 +931,87 @@ def latency_mode():
     return v == "1"
 
 
+PROFILE_VAR = "DK_FOREST_PROFILE"
+
+
+def profile_mode():
+    """$DK_FOREST_PROFILE: "1" builds the forest engine's forward unit with -DDK_PROFILE (a timing build: the phase
+    marks' clock64() counters, forest_engine.step PROF_PHASES), read with read_profile(); "0" or unset not. Part of the
+    build (the forward unit's -D options and text), so it keys the library cache."""
+    v = (os.environ.get(PROFILE_VAR) or "0").strip()
+    if v not in ("0", "1"):
+        raise ValueError(f"${PROFILE_VAR}={v!r}: 0 or 1")
+    return v == "1"
+
+
+def read_profile(clear=True):
+    """$DK_FOREST_PROFILE=1 builds: {phase: cycles} summed over the worlds and substeps since the last clear (lane 0 of
+    every world's warp; forest_engine.step PROF_PHASES), on the current CUDA device; clear resets the counters."""
+    from nablaengine.forest_engine import step as fstep
+    if not profile_mode():
+        raise RuntimeError(f"read_profile: build with ${PROFILE_VAR}=1")
+    if _STATE and _STATE["info"].get("engine") != "forest":
+        raise RuntimeError(f"read_profile: ${PROFILE_VAR} is a forest-engine switch; the loaded library is the "
+                           f"{_STATE['info'].get('engine')} engine's, which ignores it (no phase counters)")
+    o = np.zeros(len(fstep.PROF_PHASES), np.uint64)
+    rc = _STATE["lib"].dk_prof_read(ctypes.c_void_p(o.ctypes.data), int(bool(clear)))
+    if rc:
+        raise RuntimeError(f"read_profile: dk_prof_read failed ({rc})")
+    return dict(zip(fstep.PROF_PHASES, o.tolist()))
+
+
+def read_adjoint_profile(clear=True):
+    """$DK_FOREST_PROFILE=1 builds: {phase: cycles} of the default variant's k_adjoint (clamp_kv 0, normal 3;
+    forest_engine.adjoint PROF_PHASES: lane 0 of every world, summed over worlds and substeps) since the last clear."""
+    from nablaengine.forest_engine import adjoint as fadj
+    if not profile_mode():
+        raise RuntimeError(f"read_adjoint_profile: build with ${PROFILE_VAR}=1")
+    o = np.zeros(len(fadj.PROF_PHASES), np.uint64)
+    rc = _STATE["lib"].dk_aprof_read(ctypes.c_void_p(o.ctypes.data), int(bool(clear)))
+    if rc:
+        raise RuntimeError(f"read_adjoint_profile: dk_aprof_read failed ({rc})")
+    return dict(zip(fadj.PROF_PHASES, o.tolist()))
+
+
+def _rollout_seq():
+    from nablaengine import rollout as _ro
+    return _ro.seq_mode()
+
+
+def _rollout_seq_per_sm():
+    from nablaengine import rollout as _ro
+    return _ro.seq_per_sm()
+
+
+def rollout_seq_resident():
+    """The number of worlds a $DK_ROLLOUT_SEQ=1 rollout runs in one launch (k_rollout_seq, every block resident) on
+    the current device; more worlds take the per-step launches. None without a seq rollout build."""
+    lib = init()
+    if not lib.get("rollout_seq"):
+        return None
+    for fp in (FWD_UNIT, _tag(FWD_VARIANT)):
+        f = getattr(_STATE["lib"], f"{fp}_rollout_seq_resident", None)
+        if f is not None:
+            f.restype = ctypes.c_int
+            return int(f())
+    return None
+
+
+def rollout_seq_max():
+    """The most worlds a $DK_ROLLOUT_SEQ=1 rollout runs as one launch on the current device: the one-wave limit
+    (rollout_seq_resident) capped at $DK_ROLLOUT_SEQ_PER_SM worlds per SM. None without a seq rollout build."""
+    res = rollout_seq_resident()
+    if res is None:
+        return None
+    n = int(_STATE["info"].get("rollout_seq_per_sm", 0))
+    for fp in (FWD_UNIT, _tag(FWD_VARIANT)):
+        f = getattr(_STATE["lib"], f"{fp}_rollout_seq_sms", None)
+        if f is not None:
+            f.restype = ctypes.c_int
+            return min(res, n * int(f())) if n > 0 else res
+    return res
+
+
 FUSED_VAR = "DK_FOREST_FUSED"
 
 
@@ -916,28 +1020,127 @@ def fused_mode():
     control step, all substeps with the world's state in shared memory, struct Sim; forest_engine.host DK_SPLIT=0) in
     place of the split forward (k_pre / k_post per substep, dk_forward_split), for small batches; "0" or unset the
     split forward. Not bitwise the split forward's results (float32 rounding). Part of the build (the forward unit's -D
-    options), so it keys the library cache; fused_check() lists what it refuses."""
+    options), so it keys the library cache; nablaengine.compat lists what it refuses (docs/compatibility.md)."""
     v = (os.environ.get(FUSED_VAR) or "0").strip()
     if v not in ("0", "1"):
         raise ValueError(f"${FUSED_VAR}={v!r}: 0 or 1")
     return v == "1"
 
 
-def fused_check(E, m, noslip_pairs=None):
-    """ValueError where $DK_FOREST_FUSED=1 cannot build model m (engine modules E): the tree engine, the latency mode,
-    noslip (k_substep does not run the pass), more than 64 dofs (forest_engine.nv128 edits only the split kernels)."""
-    what = f"${FUSED_VAR}=1 (the fused forward)"
-    if not E.forest:
-        raise ValueError(f"{what}: the forest engine only (this model goes to the tree engine; route it with "
-                         "nablaengine.engines.prefer_forest or DK_ENGINE=forest, or unset it)")
-    if latency_mode():
-        raise ValueError(f"{what}: not with ${LATENCY_VAR}=1 (the split forward's latency mode); set one of them")
-    if int(m.opt.noslip_iterations) > 0 or noslip_pairs is not None:
-        raise ValueError(f"{what}: not with noslip (opt.noslip_iterations > 0: the fused forward does not run the "
-                         "noslip pass); unset it")
-    if m.nv > 64:
-        raise ValueError(f"{what}: at most 64 dofs (this model has {m.nv}; forest_engine.nv128 builds the split "
-                         "forward only); unset it")
+CMDBUF_VAR = "DK_FFI_CMDBUF"
+
+
+def cmdbuf_mode():
+    """$DK_FFI_CMDBUF: "1" builds the FFI unit with every handler marked command-buffer compatible (XLA's
+    Traits::kCmdBufferCompatible), so XLA may capture the calls into CUDA graphs (with WHILE in
+    --xla_gpu_enable_command_buffer a whole lax.scan); "0" or unset not. The same kernels and launches (bitwise
+    equal). Part of the FFI unit's text, so it keys the library cache; cmdbuf_unit() lists what it changes."""
+    v = (os.environ.get(CMDBUF_VAR) or "0").strip()
+    if v not in ("0", "1"):
+        raise ValueError(f"${CMDBUF_VAR}={v!r}: 0 or 1")
+    return v == "1"
+
+
+CMDBUF_PRELUDE = r"""
+static thread_local char* g_ws = nullptr;  // the running handler's workspace (DkWs), handed out in order
+static thread_local size_t g_ws_left = 0;
+static std::optional<void*> dk_ws_allocate(size_t size, size_t align) {
+  const size_t pad = g_ws ? (align - (size_t)(uintptr_t)g_ws % align) % align : 0;
+  if (!g_ws || size + pad > g_ws_left) return std::nullopt;
+  void* p = g_ws + pad;
+  g_ws += pad + size;
+  g_ws_left -= pad + size;
+  return p;
+}
+template <class T> struct DkWs;
+template <class... A> struct DkWs<ffi::Error(A...)> {  // impl F with the workspace as its last result
+  template <ffi::Error (*F)(A...)> static ffi::Error call(A... a, ffi::Result<ffi::AnyBuffer> ws) {
+    g_ws = static_cast<char*>(ws->untyped_data());
+    g_ws_left = ws->size_bytes();
+    ffi::Error e = F(std::move(a)...);
+    g_ws = nullptr;
+    g_ws_left = 0;
+    return e;
+  }
+};
+"""
+CMDBUF_WS_BYTES = r"""
+extern "C" long long dk_ws_bytes(long long B) {  // the largest work memory of any handler of B worlds (+ alignment)
+  long long n = (B * (NQ + NV) * (long long)sizeof(float) + 15) / 16 * 16;  // the backward's combined cotangents
+  const long long w[] = {kWorkBytes((int)B)@MORE@};
+  for (long long x : w) n = x > n ? x : n;
+  return (n + 15) / 16 * 16 + 16;
+}
+"""
+CMDBUF_READY = ("  for (int v = 0; v < NVARIANT; v++) {\n    int rc = kUpload[v](g_consts.data(), st);\n",
+                "  struct Own {  // the upload's stream, outside any capture of XLA's stream (relaxed: allowed in one)\n"
+                "    cudaStream_t s = nullptr;\n"
+                "    cudaStreamCaptureMode m = cudaStreamCaptureModeRelaxed;\n"
+                "    Own() { cudaThreadExchangeStreamCaptureMode(&m); }\n"
+                "    ~Own() { if (s) cudaStreamDestroy(s); cudaThreadExchangeStreamCaptureMode(&m); }\n"
+                "  } own;\n"
+                "  e = cudaStreamCreateWithFlags(&own.s, cudaStreamNonBlocking);\n"
+                "  if (e != cudaSuccess) return cuda_error(e, \"cudaStreamCreateWithFlags\");\n"
+                "  st = own.s;\n"
+                "  for (int v = 0; v < NVARIANT; v++) {\n    int rc = kUpload[v](g_consts.data(), st);\n")
+CMDBUF_TRAIT = "{xla::ffi::Traits::kCmdBufferCompatible}"
+_HANDLER = "XLA_FFI_DEFINE_HANDLER_SYMBOL("
+
+
+def _handler_args(text, i):
+    depth, args, start = 0, [], i + 1
+    for j in range(i, len(text)):
+        c = text[j]
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return args + [text[start:j]], j
+        elif c == "," and depth == 1:
+            args.append(text[start:j])
+            start = j + 1
+    raise ValueError("unbalanced handler definition")
+
+
+def cmdbuf_handlers(text):
+    """The FFI unit's handler symbols (in order) and those whose impl takes the scratch allocator (in cmdbuf_unit's
+    text: those it wrapped)."""
+    syms, ws, i = [], set(), text.find(_HANDLER)
+    while i >= 0:
+        args, j = _handler_args(text, i + len(_HANDLER) - 1)
+        name, impl = args[0].strip(), args[1].strip()
+        syms.append(name)
+        sig = re.search(r"ffi::Error\s+" + re.escape(impl) + r"\s*\(([^)]*)\)\s*\{", text)
+        if impl.startswith("DkWs<") or (sig and "ScratchAllocator" in sig.group(1)):
+            ws.add(name)
+        i = text.find(_HANDLER, j)
+    return syms, ws
+
+
+def cmdbuf_unit(text):
+    """The FFI unit's text for $DK_FFI_CMDBUF=1: CMDBUF_PRELUDE before the handlers' buffer types, ensure_ready's upload
+    on its own stream (CMDBUF_READY), the scratch allocations from the workspace, and every handler with the trait
+    (those whose impl takes the scratch allocator wrapped by DkWs, one more result)."""
+    anchor = "typedef ffi::Buffer<ffi::F32> BufF;"
+    assert text.count(anchor) == 1 and text.count(CMDBUF_READY[0]) == 1
+    n = text.count("scratch.Allocate(") + text.count("scratch->Allocate(")
+    assert n >= 2, n
+    text = (text.replace(anchor, CMDBUF_PRELUDE + anchor).replace(*CMDBUF_READY)
+            .replace("scratch.Allocate(", "dk_ws_allocate(").replace("scratch->Allocate(", "dk_ws_allocate("))
+    _, ws = cmdbuf_handlers(text)
+    out, i, k = [], text.find(_HANDLER), 0
+    while i >= 0:
+        args, j = _handler_args(text, i + len(_HANDLER) - 1)
+        assert len(args) == 3, args[:2]
+        name, impl, bind = (a.strip() for a in args)
+        if name in ws:
+            impl, bind = f"DkWs<decltype({impl})>::call<{impl}>", bind + ".Ret<ffi::AnyBuffer>()"
+        out.append(text[k:i] + f"{_HANDLER}{name}, {impl},\n                              {bind}, {CMDBUF_TRAIT})")
+        k = j + 1
+        i = text.find(_HANDLER, k)
+    more = "".join(f", {f}((int)B)" for f in re.findall(r'extern "C" long long (\w+_work_bytes)\(int\);', text))
+    return "".join(out) + text[k:] + CMDBUF_WS_BYTES.replace("@MORE@", more)
 
 
 def capacity(m, terrain=None, max_contacts=None, max_rows=None):
@@ -981,7 +1184,7 @@ def _warn_rows(m, mc_in, mr_in, mc, nefc):
 
 def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None, com_body=None, params=None,
                     max_contacts=None, max_rows=None, motor=None, contact_forces=False, bam=None, surrogate=False,
-                    contact_grad=False, noslip_pairs=None, capacity_diag=False):
+                    contact_grad=False, noslip_pairs=None, capacity_diag=False, rollout=False):
     """({file name: CUDA source} of the library's translation units, the packed constants, the per-unit -D options).
     forward_unit: the forward and kinematics kernels in a unit of their own, FWD_UNIT.cu (the text of FWD_VARIANT's unit,
     built with other architecture flags: cuda.arch_flags('forward')), every adjoint variant's unit without them. target:
@@ -998,12 +1201,17 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
     backward-only contact-gradient surrogates (the forest engine: forest_engine.surrogate, surrogate_units; False: the
     text unchanged). contact_grad: the contact output's VJP (the forest engine: forest_engine.contact_vjp, a Spec in
     contact_forces; False: the text unchanged). capacity_diag: the forward's per-world capacity counts in info's words
-    4, 5 (the forest engine: forest_engine.capacity_diag, info (B, 6); False: the text unchanged)."""
+    4, 5 (the forest engine: forest_engine.capacity_diag, info (B, 6); False: the text unchanged). rollout: the
+    forward-only rollout entries (nablaengine.rollout; False: the text unchanged)."""
     from nablaengine.params import as_params
     from nablaengine.g1_engine import world_params
     from nablaengine.motor import as_motor
     params, motor = as_params(params), as_motor(motor)
     E = engines.modules(m)
+    compat.check(compat.features(m, forest=E.forest, foot_pairs=foot_pairs, terrain=terrain, params=params, bam=bam,
+                                 motor=motor, contact_forces=contact_forces, contact_grad=contact_grad,
+                                 contact_surrogate=surrogate, noslip_pairs=noslip_pairs, capacity_diag=capacity_diag,
+                                 rollout=rollout), "jax_ffi.library_sources")
     if E.forest:
         from nablaengine._optional import FOREST, load
         world_params = load("nablaengine.forest_engine", FOREST, "world_params")
@@ -1023,18 +1231,12 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
             object_size.check(m, params, com_body, terrain)
             params = object_size.resolve(m, params, com_body)
             m = object_size.bound_model(m, params)
-    elif ({"object_size", "gravity", "xfrc", "body_inertial", "sole_thickness", "foot_offset", "dof_frictionloss",
-           "frictionloss_solref", "frictionloss_solimp", "actuator_kp", "actuator_kv"} & set(params.fields)
-          or getattr(params, "invweight0", "model") != "model"):
-        bad = [f for f in params.fields if f in ("object_size", "gravity", "xfrc", "body_inertial", "sole_thickness",
-                                                 "foot_offset", "dof_frictionloss", "frictionloss_solref",
-                                                 "frictionloss_solimp", "actuator_kp", "actuator_kv")]
-        bad += [f"invweight0={params.invweight0!r}"] if params.invweight0 != "model" else []
-        raise ValueError(f"PhysicsParams {bad}: the forest engine only (this model goes to the G1 engine; route it "
-                         "with nablaengine.engines.prefer_forest)")
+        if "object_pool" in params.fields:
+            object_pool = load("nablaengine.forest_engine", FOREST, "object_pool")
+            object_pool.check(m, params, com_body, terrain, params.sole_geoms)
+            params = object_pool.resolve(m, params)
+            m = object_pool.bound_model(m, params)
     fused = fused_mode()
-    if fused:
-        fused_check(E, m, noslip_pairs)
     adjoint, host, model_hooks, g1_kin, g1_step, g1_tape = E.adjoint, E.host, E.model_hooks, E.kinematics, E.step, E.tape
     ter = None
     cspec = contact_spec(m, contact_forces, terrain=terrain)
@@ -1042,34 +1244,13 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
         raise ValueError("contact_forces: the Spec's terrain flag must match the build")
     if terrain is not None:
         from nablaengine import terrain as _terrain
-        if getattr(terrain, "object_velocity", False) and bam is not None:
-            raise ValueError("TerrainConfig.object_velocity: not with the BAM servo model")
-        if getattr(terrain, "terrain_material", False) and not E.forest:
-            raise ValueError("TerrainConfig.terrain_material: the forest engine only (this model goes to the G1 engine; "
-                             "engines.prefer_forest or DK_ENGINE=forest)")
-        if getattr(terrain, "terrain_material", False) and bam is not None:
-            raise ValueError("TerrainConfig.terrain_material: not with the BAM servo model")
-        if getattr(terrain, "terrain_sand", False) and not (E.forest and params and "foot_offset" in params.fields):
-            raise ValueError("TerrainConfig.terrain_sand: the forest engine with the foot_offset parameter "
-                             "(PhysicsParams((\"foot_offset\", ...)): the sand elements scale its offsets)")
-        if getattr(terrain, "object_material", False) and not E.forest:
-            raise ValueError("TerrainConfig.object_material: the forest engine only (this model goes to the G1 engine; "
-                             "engines.prefer_forest or DK_ENGINE=forest)")
-        if getattr(terrain, "object_material", False) and bam is not None:
-            raise ValueError("TerrainConfig.object_material: not with the BAM servo model")
-        if getattr(terrain, "object_velocity", False) and not E.forest:
-            raise ValueError("TerrainConfig.object_velocity: the forest engine only (this model goes to the G1 engine; "
-                             "engines.prefer_forest or DK_ENGINE=forest)")
         ter = (terrain, _terrain.robot_terrain_geoms(m, foot_pairs, terrain.geoms))
-        if terrain.mode == "native" and any(int(m.geom_type[g]) == mujoco.mjtGeom.mjGEOM_BOX for g, _, _ in ter[1]):
-            raise ValueError("box robot geoms against the terrain: the analytic heightfield mode only (TerrainConfig("
-                             "mode='analytic'); the native mode's prisms collide spheres and capsules)")
     consts, lays, sizes = (adjoint.engine_constants(m, foot_pairs, com_body, **({"terrain": ter} if ter else {}))
                            if E.forest else adjoint.engine_constants(m, foot_pairs, ter, com_body))
     load = host.loader(lays, sizes)
     load = re.sub(r"cudaMemcpyToSymbol\(([^;]*)\);", r"cudaMemcpyToSymbolAsync(\1, 0, cudaMemcpyHostToDevice, st);", load)
     assert "cudaMemcpyToSymbol(" not in load
-    mc_in, mr_in, mc, _ = capacity(m, terrain, max_contacts, max_rows)
+    mc_in, mr_in, mc, nefc_cap = capacity(m, terrain, max_contacts, max_rows)
     kw = {"params": params} if params else {}
     if mr_in is not None:
         kw["max_rows"] = mr_in
@@ -1078,23 +1259,20 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
     if bam is not None:
         kw["bam"] = bam
     if surrogate:
-        if not E.forest:
-            raise ValueError("contact_surrogate: the forest engine only (this model goes to the G1 engine)")
-        if terrain is not None and getattr(terrain, "object_material", False):
-            raise ValueError("contact_surrogate: not with TerrainConfig.object_material")
-        if terrain is not None and terrain.object_velocity:
-            raise ValueError("contact_surrogate: not with TerrainConfig.object_velocity (the surrogate's contact VJP "
-                             "has no slot velocity)")
         kw["surrogate"] = True
     if noslip_pairs is not None:
-        if not E.forest:
-            raise ValueError("noslip_pairs: the forest engine only (this model goes to the G1 engine)")
         kw["noslip_pairs"] = noslip_pairs
     if E.forest and params and int(m.opt.noslip_iterations) > 0:
         from nablaengine._optional import FOREST, load as _ld
         _ld("nablaengine.forest_engine", FOREST, "noslip").check_foot(m, params, foot_pairs, noslip_pairs)
+    if E.forest:
+        kw["render"] = False
     engine = adjoint.cuda_source(m, mc_in, ter, **kw)
-    pw_off = (g1_step.com_words(m) if E.forest else 3) + (terrain.com_words() - 3 if terrain is not None else 0)
+    from nablaengine import features
+    lay = features.layout(m, terrain=ter if ter else None, params=params, bam=bam, motor=motor, max_contacts=mc_in,
+                          max_rows=mr_in, contact_forces=contact_forces, capacity_diag=capacity_diag,
+                          foot_pairs=foot_pairs)
+    pw_off = lay.param_offset()
     assert engine.count("#include <cuda_runtime.h>\n") == 1 and engine.count("#include") == 1, \
         "the engine source may only include cuda_runtime.h (it is wrapped in a namespace)"
     engine = engine.replace("#include <cuda_runtime.h>\n", "")
@@ -1103,6 +1281,11 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
         from nablaengine._optional import FOREST, load as _load
         host_kernel = _load("nablaengine.forest_engine", FOREST, "nv128").host(host_kernel, m)
         host_kernel = _load("nablaengine.forest_engine", FOREST, "margin_convex").host(host_kernel, m)
+        _crf = _load("nablaengine.forest_engine", FOREST, "contact_refresh")
+        _crf.check(m, contact_grad=contact_grad)
+        host_kernel = _crf.host(host_kernel)
+        host_kernel = _load("nablaengine.forest_engine", FOREST, "fluid").host(host_kernel, m)
+        host_kernel = _load("nablaengine.forest_engine", FOREST, "mimic").host(host_kernel, m)
     if cspec is not None:
         from nablaengine.g1_engine import contact_forces as _cf
         if E.forest:
@@ -1110,17 +1293,11 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
             _fcf = _load("nablaengine.forest_engine", FOREST, "contact_forces")
             engine, host_kernel = _fcf.engine(engine, cspec), _fcf.host(host_kernel, cspec)
             if cspec.foot_split:
-                if "foot_offset" not in params.fields:
-                    raise ValueError("foot_normal: needs the foot_offset parameter in the build (PhysicsParams; its "
-                                     "feet, heel / toe line and axis define the split)")
                 host_kernel = foot_offset.host_split(host_kernel, **({"sand": True} if cspec.foot_sand else {}))
         else:
             engine, host_kernel = _cf.engine(engine, cspec), _cf.host(host_kernel, cspec)
     _cvjp = None
     if contact_grad:
-        if not E.forest:
-            raise ValueError("contact_grad: the forest engine only (this model goes to the G1 engine; "
-                             "engines.prefer_forest or DK_ENGINE=forest)")
         from nablaengine._optional import FOREST, load as _load
         _cvjp = _load("nablaengine.forest_engine", FOREST, "contact_vjp")
         _cvjp.check(m, cspec, ter, surrogate, bam)
@@ -1139,16 +1316,18 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
         host_kernel = act_hooks.host(host_kernel)
     _capd = None
     if capacity_diag:
-        if not E.forest:
-            raise ValueError("capacity_diag: the forest engine only (this model goes to the G1 engine; "
-                             "engines.prefer_forest or DK_ENGINE=forest)")
         from nablaengine._optional import FOREST, load as _load
         _capd = _load("nablaengine.forest_engine", FOREST, "capacity_diag")
         engine = _capd.engine(engine)
     units, defines = {}, {}
+    from nablaengine.features import hooks as _hooks
 
     def osz_host(text):
         text = object_size.host(text, engine) if "object_size" in params.fields else text
+        text = object_pool.host(text, engine) if "object_pool" in params.fields else text
+        if E.forest:
+            from nablaengine.forest_engine import free_gyro as _fg
+            text = _fg.host(text, m, params)
         return _capd.host(text) if _capd is not None else text
 
     def unit(v, fwd, pfx):
@@ -1179,7 +1358,11 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
                     f'float maxd, float* dist, float* nrm) {{\n'
                     f'  if (n > 0) k_terrain_rays<<<(n + 127) / 128, 128, 0, st>>>(n, pnt, vec, maxd, dist, nrm);\n'
                     f'  return (int)cudaGetLastError();\n}}\n')
-        units[f"{pfx}.cu"] = src
+        if E.forest:
+            _hooks.check_sites(src, fwd)
+            if latency_mode():
+                src = _hooks.fill_variant(src, "adj.record.load.w2")
+        units[f"{pfx}.cu"] = _hooks.strip(src)
         defines[f"{pfx}.cu"] = [f"-DDK_ADJ_CLAMP_KV={v[0]}", f"-DDK_ADJ_NORMAL={v[1]}"]
         if os.environ.get("DK_ADJ_STAGE") and (E.forest or adj_stage(E, m) != adj_stage_default(E)):
             defines[f"{pfx}.cu"].append(f"-DDK_ADJ_STAGE={adj_stage(E, m)}")
@@ -1197,6 +1380,9 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
                                              forest=E.forest)
     if fused:
         defines[f"{fp}.cu"] += ["-DDK_SPLIT=0"]
+    split_cap = split_capacity() if E.forest and not fused else None
+    if split_cap is not None:
+        defines[f"{fp}.cu"] += [f"-DSPLIT_NCON={min(split_cap[0], mc)}", f"-DSPLIT_NEFC={min(split_cap[1], nefc_cap)}"]
     if E.forest and latency_mode():
         defines[f"{fp}.cu"] += ["-DDK_PRE2W=1"] + (["-DCV_DEFER=0"] if E.step.has_defer(m) else [])
         for u in units:
@@ -1204,6 +1390,10 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
                 "cudaOccupancyMaxActiveBlocksPerMultiprocessor(&n, k_adjoint, 32,",
                 "cudaOccupancyMaxActiveBlocksPerMultiprocessor(&n, k_adjoint, 64,")
             defines[u] = defines.get(u, []) + ["-DDK_ADJ_WARPS=2"]
+    if E.forest and profile_mode():
+        defines[f"{fp}.cu"] += ["-DDK_PROFILE"]
+        units[f"{fp}.cu"] = E.step.profile_counts(units[f"{fp}.cu"]) + E.host.PROFILE_ENTRY + (
+            E.host.APROF_ENTRY if fp == _tag(FWD_VARIANT) and "g_aprof[NAPROF]" in units[f"{fp}.cu"] else "")
     from nablaengine.g1_engine.adjoint import with_adj_bounds
     light = E.forest and cuda.forest_adj_light(m)
     for v in VARIANTS:
@@ -1220,8 +1410,7 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
             defines[u] += cuda.forest_hold_defines(target, units[u], defines[u])
     defs = [f"#define {k} {val}" for k, val in (
         ("NQ", m.nq), ("NV", m.nv), ("NU", m.nu), ("NB", m.nbody), ("MAXCON", mc),
-        ("REC_WORDS", g1_tape.rec_words(m, mc, g1_tape.kind(ter), mr_in, **({"motor": True} if motor else {}))
-         + (_bam_tape_words(m) if bam is not None else 0) + _gain_tape_words(m, params)),
+        ("REC_WORDS", lay.rec_words),
         ("OFF_FLAGS", g1_tape.layout(m)["flags"][0]), ("TAPE_REFACT", f"{g1_tape.FLAG_REFACT}u"),
         ("TAPE_NONCONV", f"{g1_tape.FLAG_NONCONV}u"), ("TAPE_SINGULAR", f"{g1_tape.FLAG_SINGULAR}u"),
         ("ADJ_REPLAY_MISMATCH", adjoint.ADJ_REPLAY_MISMATCH), ("NONFINITE_QPOS", NONFINITE_QPOS),
@@ -1282,14 +1471,13 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
         u = units["dk_ffi.cu"]
         assert u.count("MAXCON * 8") >= 2
         units["dk_ffi.cu"] = u.replace("MAXCON * 8", f"MAXCON * {con_words(m, contact_forces)}")
-    nov = terrain.velocity_words() + terrain.material_words() if terrain is not None else 0
-    if params or nov:
-        u, gw = units["dk_ffi.cu"], m.nu + (params.width(m.nv) + 1 if params else 0) + nov
+    if lay.gu_words != m.nu:
+        u, gw = units["dk_ffi.cu"], lay.gu_words
         assert u.count("dims_are(*gu, {B, NU})") == 1 and u.count("all_finite(gu + (size_t)w * NU, NU)") == 1
         units["dk_ffi.cu"] = (u.replace("dims_are(*gu, {B, NU})", f"dims_are(*gu, {{B, {gw}}})")
                               .replace("all_finite(gu + (size_t)w * NU, NU)", f"all_finite(gu + (size_t)w * {gw}, {gw})"))
-    if (ter is not None and terrain.objects) or params or (E.forest and g1_step.com_words(m) != 3):
-        cw = pw_off + params.width(m.nv)
+    if lay.com_words != 3:
+        cw = lay.com_words
         u = units["dk_ffi.cu"]
         assert u.count("dims_are(com, {B, 3})") == 2 and u.count("dims_are(com, {*B, 3})") == 1
         u = u.replace("dims_are(com, {B, 3})", f"dims_are(com, {{B, {cw}}})").replace("dims_are(com, {*B, 3})", f"dims_are(com, {{*B, {cw}}})")
@@ -1300,7 +1488,18 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
         _cvjp.units(units, cspec, len(VARIANTS))
     if _capd is not None:
         units["dk_ffi.cu"] = _capd.ffi(units["dk_ffi.cu"])
+    if rollout:
+        from nablaengine import rollout as _ro
+        _ro.edit_units(units, fp, fused, lay.com_words, seq=_ro.seq_mode())
+        from nablaengine import rollout_ext as _ext
+        if _ext.as_extension(rollout) is not None:
+            _ext.edit_units(units, fp, rollout, m, lay.com_words, seq=_ro.seq_mode())
+    if cmdbuf_mode() and "dk_ffi.cu" in units:
+        units["dk_ffi.cu"] = cmdbuf_unit(units["dk_ffi.cu"])
     defines["dk_ffi.cu"] = []
+    if E.forest:
+        from nablaengine._optional import FOREST, load as _load
+        _load("nablaengine.forest_engine", FOREST, "ablate").apply(units)
     return units, consts, defines
 
 
@@ -1313,27 +1512,23 @@ def _muscle_build(m):
 
 
 def _act_info(m, bam):
+    from nablaengine import features
+    lay = features.layout(m, bam=bam, domains=("act",))
+    kind = lay.act_kind
     if bam is None:
-        if engines.is_forest(m) and _muscle_build(m):
-            return dict(act_words=int(m.na), act_layout="mujoco_act", bam=None)
+        if kind == "activation":
+            return dict(act_words=lay.act_words, act_layout="mujoco_act", bam=None)
         return dict(act_words=0, act_layout=None, bam=None)
     from nablaengine._optional import BAM, load
     _bam = load("nablaengine.actuators", BAM, "bam")
-    return dict(act_words=_bam.act_words(m.nv), act_layout=_bam.layout(m.nv),
-                bam=dict(key=bam.key(), **{k: v for k, v in _bam.servo(bam).items()}))
-
-
-def _gain_tape_words(m, params):
-    if not (params and "actuator_kp" in params.fields):
-        return 0
-    from nablaengine._optional import FOREST, load as _load
-    return _load("nablaengine.forest_engine", FOREST, "actuator_gains").tape_words(m, params)
-
-
-def _bam_tape_words(m):
-    from nablaengine._optional import BAM, load
-    _bam = load("nablaengine.actuators", BAM, "bam")
-    return _bam.tape_words(m.nv)
+    info = dict(key=bam.key(), **{k: v for k, v in _bam.servo(bam).items()})
+    if bam.dofs is not None:
+        sv = _bam.servos(bam, m.nu)
+        info["joints"] = [dict(params=pp, max_current=c, limit=sv["limit"][i],
+                               **{k: float(sv[k][i]) for k in ("kp", "frclim", "damping", "kd", "armature",
+                                                               "frictionloss", "ilim")})
+                          for i, (pp, c) in enumerate(bam.dofs)]
+    return dict(act_words=lay.act_words, act_layout=lay.act(), bam=info)
 
 
 def _noslip_pairs(m, foot_pairs, spec):
@@ -1345,7 +1540,7 @@ def _noslip_pairs(m, foot_pairs, spec):
 
 def build_plan(m, foot_pairs, arch, terrain=None, com_body=None, params=None, max_contacts=None, max_rows=None,
                motor=None, contact_forces=False, bam=None, surrogate=False, contact_grad=False, noslip_pairs=None,
-               capacity_diag=False):
+               capacity_diag=False, rollout=False):
     """How init() builds the library for build target arch: dict(units, consts, defines (library_sources), unit_arch
     ({unit: architecture flags} where they are not -arch=<arch>: every unit on sm_120 by default, the forward unit only
     with $DK_SM120_FRONTEND=split; cuda.arch_flags), arch_flags (forward, adjoint), split (the forward / kinematics
@@ -1369,6 +1564,8 @@ def build_plan(m, foot_pairs, arch, terrain=None, com_body=None, params=None, ma
         cap["noslip_pairs"] = noslip_pairs
     if capacity_diag:
         cap["capacity_diag"] = True
+    if rollout:
+        cap["rollout"] = rollout
     units, consts, defines = library_sources(m, foot_pairs, forward_unit=split, target=arch, terrain=terrain,
                                               com_body=com_body, **({"params": params} if params else {}), **cap)
     fu = FWD_UNIT if split else _tag(FWD_VARIANT)
@@ -1486,9 +1683,22 @@ def _build(units, defines, arch, include, consts, unit_arch=None, prefix="libdk_
     try:
         def compile_unit(name):
             (work / name).write_text(units[name])
-            r = subprocess.run([nvcc, *unit_command(name, arch, defines, unit_arch, include), "-c", "-o",
+            cmd = unit_command(name, arch, defines, unit_arch, include)
+            uo = None
+            if os.environ.get("DK_UNIT_CACHE") == "1":
+                uk = hashlib.sha256(json.dumps([units[name], cmd, ver, hdr, common]).encode()).hexdigest()[:24]
+                uo = cache_dir() / "units" / f"{name}_{arch}_{uk}.o"
+                if uo.exists():
+                    shutil.copyfile(uo, work / (name + ".o"))
+                    return
+            r = subprocess.run([nvcc, *cmd, "-c", "-o",
                                 str(work / (name + ".o")), str(work / name)], stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, universal_newlines=True)
+            if uo is not None and not r.returncode:
+                uo.parent.mkdir(parents=True, exist_ok=True)
+                tmp = uo.with_suffix(f".{os.getpid()}.tmp")
+                shutil.copyfile(work / (name + ".o"), tmp)
+                os.replace(tmp, uo)
             if r.returncode:
                 hint = (f" (killed by signal {-r.returncode}: probably out of host memory; set DK_BUILD_JOBS lower than "
                         f"{build_jobs()})") if r.returncode < 0 else ""
@@ -1508,10 +1718,28 @@ def _build(units, defines, arch, include, consts, unit_arch=None, prefix="libdk_
     return out, True, key
 
 
+def _register(name, lib, sym, ws):
+    import jax
+    jax.ffi.register_ffi_target(name, jax.ffi.pycapsule(getattr(lib, sym)), platform="CUDA")
+    if sym in ws[0]:
+        ws[1].add(name)
+
+
+def _ffi_call(kind, outs, B=None):
+    import jax
+    import jax.numpy as jnp
+    name = _STATE["targets"][kind]
+    if name not in _STATE.get("ws_targets", ()):
+        return jax.ffi.ffi_call(name, outs)
+    n = int(_STATE["lib"].dk_ws_bytes(int(outs[0].shape[0] if B is None else B)))
+    call = jax.ffi.ffi_call(name, list(outs) + [jax.ShapeDtypeStruct((n,), jnp.uint8)])
+    return lambda *a, **k: tuple(call(*a, **k))[:-1]
+
+
 def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=None, params=None, max_contacts=None,
          max_rows=None, motor_limits=None, contact_forces=False, actuator=None, contact_surrogate=False,
          foot_wrench=None, contact_frame=False, contact_grad=False, noslip_pairs=None, foot_normal=False,
-         capacity_diag=False):
+         capacity_diag=False, rollout=False):
     """Load the library for the model (build it on first use), hand it the model constants and register the FFI
     targets; idempotent (later calls return the loaded library; a different model raises). model_dir: a fixtures
     directory (default $DK_FIXTURES, else fixtures/mjlab); model, foot_pairs: an MjModel instead (e.g. the same mjlab
@@ -1565,13 +1793,16 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
     with two more forward info words per world, info (B, 6) (info["info_words"]): the contacts found and the
     constraint rows needed before the capacities truncate them, each the largest over the call's substeps
     (capacity_counts(); forest_engine.capacity_diag; docs/api.md "Capacity diagnostics"); the state, tape, contacts
-    and gradients bitwise those of the build without it."""
+    and gradients bitwise those of the build without it. rollout: the forward-only rollout entry rollout() (the forest
+    engine; nablaengine.rollout, docs/api.md "Forward-only rollouts"); every other entry bitwise that of the build
+    without it; info["rollout"]."""
     from nablaengine import _backend
     if _backend.name() == "metal":
         raise ImportError("nablaengine.jax_ffi: JAX is not supported on Apple GPUs; use nablaengine.torch_ffi")
     import jax
     from nablaengine.params import as_params
     from nablaengine import actuators
+    from nablaengine.forest_engine import diagexact as _diagexact
     ensure_jax_ffi()
     params, act = as_params(params), actuators.resolve(actuator, motor_limits, "jax_ffi.init")
     motor = act.motor if act is not None else None
@@ -1579,13 +1810,24 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
         if (_STATE and model_dir is None and model is None and terrain is None and not params and max_contacts is None
                 and max_rows is None and act is None and not contact_forces and not contact_surrogate
                 and foot_wrench is None and not contact_frame and not contact_grad
-                and noslip_pairs is None and not foot_normal and not capacity_diag):
+                and noslip_pairs is None and not foot_normal and not capacity_diag and not rollout
+                and not params.diagexact and not params.mimic):
             return _STATE["info"]
         m, fp, com = _model(model_dir, model, foot_pairs, com_body)
+        m = _diagexact.model_with_flag(m, params)
+        from nablaengine.forest_engine import mimic as _mimic
+        m = _mimic.model_with_mimic(m, params)
+        if _mimic.enabled(m):
+            _mimic.check_build(m, terrain, None, contact_surrogate, contact_grad, rollout)
         E = engines.modules(m)
         actuators.check_engine(act, E.forest, "jax_ffi.init")
-        actuators.check_bam_build(act, "jax_ffi.init", terrain, params,
-                                  contact_forces or foot_wrench not in (None, False) or contact_frame)
+        compat.check(compat.features(m, interface="jax", backend="cuda", forest=E.forest, foot_pairs=fp,
+                                     terrain=terrain, params=params, actuator=act, contact_forces=contact_forces,
+                                     foot_wrench=foot_wrench, contact_frame=contact_frame, foot_normal=foot_normal,
+                                     contact_grad=contact_grad, contact_surrogate=contact_surrogate,
+                                     noslip_pairs=noslip_pairs, capacity_diag=capacity_diag, rollout=rollout),
+                     "jax_ffi.init")
+        act = actuators.bind(act, m)
         m = actuators.prepare_model(act, m)
         bam = act.bam if act is not None else None
         g1_kin, g1_step, g1_tape = E.kinematics, E.step, E.tape
@@ -1606,7 +1848,8 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
                           **({"surrogate": True} if contact_surrogate else {}),
                           **({"contact_grad": True} if contact_grad else {}),
                           **({"noslip_pairs": nsp} if nsp is not None else {}),
-                          **({"capacity_diag": True} if capacity_diag else {}))
+                          **({"capacity_diag": True} if capacity_diag else {}),
+                          **({"rollout": rollout} if rollout else {}))
         units, consts, defines, unit_arch = plan["units"], plan["consts"], plan["defines"], plan["unit_arch"]
         fwd_flags, adj_flags, split = plan["arch_flags"]["forward"], plan["arch_flags"]["adjoint"], plan["split"]
         fwd_defines = plan["forward_defines"]
@@ -1620,6 +1863,8 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
                     or bool(_STATE["info"].get("contact_surrogate")) != bool(contact_surrogate)
                     or bool(_STATE["info"].get("contact_grad")) != bool(contact_grad)
                     or bool(_STATE["info"].get("capacity_diag")) != bool(capacity_diag)
+                    or bool(_STATE["info"].get("rollout")) != bool(rollout)
+                    or _STATE["info"].get("rollout_ext") != _ext_key(rollout)
                     or _STATE["info"].get("noslip_pairs") != (list(nsp) if nsp is not None else None)
                     or (_STATE["info"]["maxcon"], _STATE["info"]["nefc"]) != (mc, nefc)
                     or _STATE["info"].get("clamp_implicit") != (list(g1_step.clamp_implicit())
@@ -1640,36 +1885,49 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
         sz = np.zeros(9 * len(VARIANTS), np.int64)
         lib.dk_sizes(ctypes.c_void_p(sz.ctypes.data))
         sz = sz.reshape(len(VARIANTS), 9)
-        rec = g1_tape.rec_words(m, mc, g1_tape.kind(terrain), mr_in, **({"motor": True} if motor else {}))
-        if bam is not None:
-            rec += _bam_tape_words(m)
-        rec += _gain_tape_words(m, params)
+        from nablaengine import features
+        lay = features.layout(m, terrain=terrain, params=params, bam=bam, motor=motor, max_contacts=mc_in,
+                              max_rows=mr_in, contact_forces=contact_forces, capacity_diag=capacity_diag,
+                              foot_pairs=fp)
+        rec = lay.rec_words
         for v, row in zip(VARIANTS, sz):
             assert tuple(row[2:9]) == (rec, m.nq, m.nv, mc, v[0], v[1], g1_tape.layout(m)["flags"][0]), (v, row)
         lib.dk_launch_info.argtypes = [ctypes.c_int, ctypes.c_void_p]
         lib.dk_last_slots.argtypes = [ctypes.c_void_p]
-        targets = {}
+        targets, ws = {}, (set(), set())
+        if cmdbuf_mode():
+            ws[0].update(cmdbuf_handlers(units["dk_ffi.cu"])[1])
+            lib.dk_ws_bytes.argtypes, lib.dk_ws_bytes.restype = [ctypes.c_longlong], ctypes.c_longlong
         for kind, sym in (("step", "DkStep"), ("fwd", "DkStepFwd"), ("bwd", "DkStepBwd"), ("bwd_soft", "DkStepBwdSoft"),
                           ("diag", "DkDiag"), ("last", "DkLast"), ("step_kin", "DkStepKin"), ("fwd_kin", "DkStepFwdKin"),
                           ("bwd_kin", "DkStepBwdKin"), ("bwd_soft_kin", "DkStepBwdSoftKin"), ("kin", "DkKin"),
                           ("kin_bwd", "DkKinBwd")):
             targets[kind] = f"dk_{kind}_{key[:8]}"
-            jax.ffi.register_ffi_target(targets[kind], jax.ffi.pycapsule(getattr(lib, sym)), platform="CUDA")
+            _register(targets[kind], lib, sym, ws)
         if bam is not None or (E.forest and _muscle_build(m)):
             for kind, sym in (("step_act", "DkStepAct"), ("fwd_act", "DkStepFwdAct"), ("bwd_act", "DkStepBwdAct")):
                 targets[kind] = f"dk_{kind}_{key[:8]}"
-                jax.ffi.register_ffi_target(targets[kind], jax.ffi.pycapsule(getattr(lib, sym)), platform="CUDA")
+                _register(targets[kind], lib, sym, ws)
         if contact_surrogate:
             for kind, sym in (("bwd_sur", "DkStepBwdSur"), ("bwd_sur_kin", "DkStepBwdSurKin")):
                 targets[kind] = f"dk_{kind}_{key[:8]}"
-                jax.ffi.register_ffi_target(targets[kind], jax.ffi.pycapsule(getattr(lib, sym)), platform="CUDA")
+                _register(targets[kind], lib, sym, ws)
         if contact_grad:
             for kind, sym in (("bwd_con", "DkStepBwdCon"), ("bwd_con_kin", "DkStepBwdConKin")):
                 targets[kind] = f"dk_{kind}_{key[:8]}"
-                jax.ffi.register_ffi_target(targets[kind], jax.ffi.pycapsule(getattr(lib, sym)), platform="CUDA")
+                _register(targets[kind], lib, sym, ws)
+        if rollout:
+            targets["rollout"] = f"dk_rollout_{key[:8]}"
+            _register(targets["rollout"], lib, "DkRollout", ws)
+            if _ext_key(rollout) is not None:
+                for kind, sym in rollout.handlers():
+                    if kind in targets:
+                        raise ValueError(f"nablaengine.jax_ffi: the rollout extension's handler kind {kind!r} is taken")
+                    targets[kind] = f"dk_{kind}_{key[:8]}"
+                    _register(targets[kind], lib, sym, ws)
         if terrain is not None:
             targets["rays"] = f"dk_rays_{key[:8]}"
-            jax.ffi.register_ffi_target(targets["rays"], jax.ffi.pycapsule(lib.DkTerrainRays), platform="CUDA")
+            _register(targets["rays"], lib, "DkTerrainRays", ws)
             lib_units = [_tag(v) for v in VARIANTS] + ([FWD_UNIT] if split else [])
             for u in lib_units:
                 getattr(lib, f"{u}_set_terrain").argtypes = [ctypes.c_int, ctypes.c_void_p]
@@ -1682,12 +1940,11 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
         commit, dirty = provenance.source_commit()
         info = dict(path=str(path), key=key, arch=arch, built=built, version=nablaengine.__version__, commit=commit,
                     dirty=dirty, engine=E.name, adj_stage=adj_stage(E, m), com_body=com,
-                    com_layout=com_layout(m, terrain, params), rec_words=rec, nq=m.nq, nv=m.nv, nu=m.nu,
+                    com_layout=lay.com(), gu_layout=lay.gu(), rec_words=rec, nq=m.nq, nv=m.nv, nu=m.nu,
                     nbody=m.nbody, kinematics_error=kin_error, maxcon=mc, nefc=nefc,
                     terrain=terrain.key() if terrain is not None else None,
                     elliptic=bool(int(m.opt.cone) == int(mujoco.mjtCone.mjCONE_ELLIPTIC)),
-                    com_words=(((g1_step.com_words(m) if E.forest else 3) + (terrain.com_words() - 3 if terrain is not None else 0))
-                               + params.width(m.nv)),
+                    com_words=lay.com_words,
                     params=params.key() if params else None, param_words=params.width(m.nv) if params else 0,
                     obj_vel_words=terrain.velocity_words() if terrain is not None else 0,
                     obj_mat_words=terrain.material_words() if terrain is not None else 0,
@@ -1695,21 +1952,29 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
                     clamp_implicit=(list(E.step.clamp_implicit()) if hasattr(E.step, "clamp_implicit") else None),
                     tree_chol=_tree_chol_info(E, m),
                     con_words=con_words(m, contact_forces), contact_forces=contact_info(m, cspec),
+                    contact_ids=contact_ids_info(m, fp, terrain, params),
                     contact_surrogate=bool(contact_surrogate), contact_grad=bool(contact_grad),
                     noslip_pairs=list(nsp) if nsp is not None else None,
                     capacity_diag=bool(capacity_diag), info_words=6 if capacity_diag else 4,
+                    **({"rollout": True} if rollout else {}),
+                    **({"rollout_seq": True, "rollout_seq_per_sm": _rollout_seq_per_sm()} if rollout and _rollout_seq()
+                       else {}),
+                    **({"rollout_ext": _ext_key(rollout), "ext_api": _ext_api()} if _ext_key(rollout) is not None
+                       else {}),
                     terrain_units=lib_units if terrain is not None else None,
                     sizeof_sim=int(sz[0, 0]), sizeof_adj={_tag(v): int(r[1]) for v, r in zip(VARIANTS, sz)},
                     variants=[list(v) for v in VARIANTS], timestep=float(m.opt.timestep), torso_id=int(torso),
+                    opt_iterations=int(m.opt.iterations), tolerance=float(np.float32(m.opt.tolerance)),
                     foot_pairs=[int(p) for p in fp], consts_sha256=chash,
                     arch_flags=dict(forward=fwd_flags, adjoint=adj_flags), forward_defines=fwd_defines,
                     forward_unit=FWD_UNIT if split else _tag(FWD_VARIANT),
-                    forward="fused" if "-DDK_SPLIT=0" in fwd_defines else "split")
+                    forward="fused" if "-DDK_SPLIT=0" in fwd_defines else "split",
+                    **_split_cap_info(fwd_defines), **({"ffi_cmdbuf": True} if cmdbuf_mode() else {}))
         if unit_arch or arch in cuda.N7_VIRTUAL:
             info["front_end"] = {k: cuda.nvvm_version(cuda.virtual_arch(u, arch) or "compute_" + arch[3:])
                                  for k, u in (("forward", "forward"), ("adjoint", None))}
         _STATE.update(lib=lib, targets=targets, info=info, consts_hash=chash, consts=consts, m=m, bam=bam,
-                      params=params)
+                      params=params, ws_targets=ws[1], rollout_ext=rollout if _ext_key(rollout) is not None else None)
         import atexit
         atexit.register(_exit_report)
         return info
@@ -1895,6 +2160,8 @@ def forward(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, sub
     kinematics=True yet."""
     import jax
     import jax.numpy as jnp
+    if type(iterations) is not int:
+        iterations = _iterations(ITERATIONS if iterations is None else iterations, "forward")
     if kinematics and act is None and _forest_kin() is not None:
         r = forward(qpos, qvel, warm, ctrl, friction, com, iterations=iterations, substeps=substeps, tape=tape,
                     contacts=contacts)
@@ -1909,14 +2176,14 @@ def forward(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, sub
     f32 = jnp.float32
     if act is not None:
         if kinematics:
-            raise ValueError("nablaengine.jax_ffi: kinematics=True is not available with the BAM servo model yet")
+            raise ValueError("nablaengine.jax_ffi: kinematics=True is not available with an actuator state (BAM, activation states) yet")
         outs = [jax.ShapeDtypeStruct((B, nq), f32), jax.ShapeDtypeStruct((B, nv), f32),
                 jax.ShapeDtypeStruct((B, nv), f32), jax.ShapeDtypeStruct((B, _info_words()), jnp.int32),
                 jax.ShapeDtypeStruct((B, con_width(lib, substeps)), f32)]
         if tape:
             outs.append(jax.ShapeDtypeStruct((B, substeps * lib["rec_words"]), f32))
         outs.append(jax.ShapeDtypeStruct(act.shape, f32))
-        call = jax.ffi.ffi_call(_STATE["targets"]["fwd_act" if tape else "step_act"], outs)
+        call = _ffi_call("fwd_act" if tape else "step_act", outs)
         res = call(qpos, qvel, warm, ctrl, friction, com, act, iterations=np.int32(iterations),
                    substeps=np.int32(substeps))
         return (tuple(res[:3]) + (res[-1], res[3]) + ((res[4],) if contacts else ())
@@ -1928,7 +2195,7 @@ def forward(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, sub
         outs.append(jax.ShapeDtypeStruct((B, substeps * lib["rec_words"]), f32))
     if kinematics:
         outs += _kin_structs(lib, B)
-    call = jax.ffi.ffi_call(_STATE["targets"][("fwd" if tape else "step") + ("_kin" if kinematics else "")], outs)
+    call = _ffi_call(("fwd" if tape else "step") + ("_kin" if kinematics else ""), outs)
     res = call(qpos, qvel, warm, ctrl, friction, com, iterations=np.int32(iterations), substeps=np.int32(substeps))
     return tuple(res[:4]) + ((res[4],) if contacts else ()) + tuple(res[5:])
 
@@ -1947,10 +2214,22 @@ def contact_table(con, substeps=None):
     it from the width. As torch_ffi.contact_table (g1_engine.contact_forces.decode)."""
     import jax.numpy as jnp
     from nablaengine.g1_engine import contact_forces as _cf
-    out = _cf.decode(con, init(), substeps, _STATE.get("terrain_sand"))
+    info = init()
+    out = _cf.decode(con, info, substeps, _STATE.get("terrain_sand"))
     out["pair"] = out["pair"].astype(jnp.int32)
     out["valid"] = out["pair"] >= 0
+    if info.get("contact_ids"):
+        from nablaengine import contact_ids
+        ci = info["contact_ids"]
+        contact_ids.annotate(out, np.asarray(ci["pairs"], np.int64).reshape(-1, 6), ci["npair"])
     return out
+
+
+def contact_ids_info(m, foot_pairs, terrain, params):
+    """info["contact_ids"]: nablaengine.contact_ids.pair_ids as nested lists (contact_table's geom, body, robot_geom,
+    other_geom and target), and npair."""
+    from nablaengine import contact_ids
+    return dict(npair=int(m.npair), pairs=contact_ids.pair_ids(m, foot_pairs, terrain, params).tolist())
 
 
 def kinematics_forward(qpos, qvel, com):
@@ -2063,7 +2342,8 @@ def backward(tape, friction, com, g_qpos, g_qvel, *, substeps=SUBSTEPS, clamp_kv
     g_object_velocity (B, 18 K) last: the cotangents of the slots' motion words (com's object_velocity words). A BAM
     build (init(actuator="bam")) takes the step's input
     state act (B, act_words) and the cotangent g_act of its output state act' (None: zeros) and returns (g_qpos,
-    g_qvel, g_ctrl, g_act, info), g_act the gradient of the input state (the torques' and the supply's); clamp_kv 0
+    g_qvel, g_ctrl, g_act, info) (with per-world parameters then g_params, g_friction), g_act the gradient of the
+    input state (the torques' and the supply's); clamp_kv 0
     and 1 are the same there (the servo force has no kv), 2 and kinematics are refused. cone_mu, impulse_clip: the
     backward-only contact-gradient surrogates of a contact_surrogate build (init; forest_engine.surrogate): the
     central-path relaxation of the pyramidal cone rows' slope with barrier cone_mu ((m/s^2)^2; 0: off) and the clip of
@@ -2083,10 +2363,14 @@ def backward(tape, friction, com, g_qpos, g_qvel, *, substeps=SUBSTEPS, clamp_kv
                         g_contacts=g_contacts)
     lib = _kin_lib() if kinematics is not None else init()
     if lib.get("act_words"):
+        if g_contacts is not None or not (cone_mu is None or (isinstance(cone_mu, (int, float)) and cone_mu == 0)) or impulse_clip is not None:
+            raise ValueError("nablaengine.jax_ffi: g_contacts / cone_mu / impulse_clip are not available with an "
+                             "actuator state (BAM, activation states) yet")
         return _backward_act(lib, tape, friction, com, g_qpos, g_qvel, substeps, clamp_kv, normal, kinematics, act,
                              g_act)
     if act is not None or g_act is not None:
-        raise ValueError("nablaengine.jax_ffi: act= / g_act= belong to a build with the BAM servo model")
+        raise ValueError("nablaengine.jax_ffi: act= / g_act= belong to a build with an actuator state (BAM, activation "
+                         "states)")
     B = tape.shape[0]
     nq, nv, nu = lib["nq"], lib["nv"], lib["nu"]
     for name, x, shape in (("tape", tape, (B, substeps * lib["rec_words"])), ("friction", friction, (B,)),
@@ -2127,7 +2411,7 @@ def backward(tape, friction, com, g_qpos, g_qvel, *, substeps=SUBSTEPS, clamp_kv
         if ctrl is None:
             ctrl = jnp.zeros((B, nu), f32)
         _check("ctrl", ctrl, (B, nu))
-        call = jax.ffi.ffi_call(_STATE["targets"]["bwd_con" + sfx], outs)
+        call = _ffi_call("bwd_con" + sfx, outs)
         r = tuple(call(tape, friction, com, ctrl, *kin, g_contacts, substeps=np.int32(substeps),
                        clamp_kv=np.int32(clamp_kv), normal=np.int32(normal), clamp_soft=np.float32(soft or 0.0)))
     elif sur is not None:
@@ -2136,7 +2420,7 @@ def backward(tape, friction, com, g_qpos, g_qvel, *, substeps=SUBSTEPS, clamp_kv
         if ctrl is None:
             ctrl = jnp.zeros((B, nu), f32)
         _check("ctrl", ctrl, (B, nu))
-        call = jax.ffi.ffi_call(_STATE["targets"]["bwd_sur" + sfx], outs)
+        call = _ffi_call("bwd_sur" + sfx, outs)
         r = tuple(call(tape, friction, com, ctrl, *kin, substeps=np.int32(substeps), clamp_kv=np.int32(clamp_kv),
                        normal=np.int32(normal), clamp_soft=np.float32(soft or 0.0), cone_mu=np.float32(sur[0]),
                        impulse_clip=np.float32(sur[1])))
@@ -2144,11 +2428,11 @@ def backward(tape, friction, com, g_qpos, g_qvel, *, substeps=SUBSTEPS, clamp_kv
         if ctrl is None:
             raise ValueError("nablaengine.jax_ffi: clamp_kv=2 (the soft clamp) needs the step's ctrl")
         _check("ctrl", ctrl, (B, nu))
-        call = jax.ffi.ffi_call(_STATE["targets"]["bwd_soft" + sfx], outs)
+        call = _ffi_call("bwd_soft" + sfx, outs)
         r = tuple(call(tape, friction, com, ctrl, *kin, substeps=np.int32(substeps), normal=np.int32(normal),
                        clamp_soft=np.float32(soft)))
     else:
-        call = jax.ffi.ffi_call(_STATE["targets"]["bwd" + sfx], outs)
+        call = _ffi_call("bwd" + sfx, outs)
         r = tuple(call(tape, friction, com, *kin, substeps=np.int32(substeps), clamp_kv=np.int32(clamp_kv),
                        normal=np.int32(normal)))
     ov = (r[2][:, gw - nom - nov:gw - nom],) if nov else ()
@@ -2164,13 +2448,14 @@ def _backward_act(lib, tape, friction, com, g_qpos, g_qvel, substeps, clamp_kv, 
     import jax
     import jax.numpy as jnp
     if kinematics is not None:
-        raise ValueError("nablaengine.jax_ffi: kinematics outputs are not available with the BAM servo model yet")
+        raise ValueError("nablaengine.jax_ffi: kinematics outputs are not available with an actuator state (BAM, activation states) yet")
     if int(clamp_kv) == 2:
-        raise ValueError("nablaengine.jax_ffi: the BAM servo model's adjoint takes clamp_kv 0 or 1 (the same there: "
-                         "its servo force has no kv), not the soft clamp 2")
+        raise ValueError("nablaengine.jax_ffi: the soft clamp 2 (clamp_kv=2) is not available with an actuator state "
+                         "(BAM, activation states): its adjoint takes clamp_kv 0 or 1 (the same for BAM, whose servo "
+                         "force has no kv)")
     if act is None:
-        raise ValueError("nablaengine.jax_ffi: this build has the BAM servo model: backward needs the step's input "
-                         "state act= (B, act_words)")
+        raise ValueError("nablaengine.jax_ffi: this build has an actuator state (BAM, activation states): backward "
+                         "needs the step's input state act= (B, act_words)")
     B = tape.shape[0]
     nq, nv, nu, aw = lib["nq"], lib["nv"], lib["nu"], int(lib["act_words"])
     if g_act is None:
@@ -2182,21 +2467,29 @@ def _backward_act(lib, tape, friction, com, g_qpos, g_qvel, substeps, clamp_kv, 
     if (int(clamp_kv), int(normal)) not in VARIANTS:
         raise ValueError(f"nablaengine.jax_ffi: no adjoint variant clamp_kv={clamp_kv} normal={normal}")
     f32 = jnp.float32
-    outs = [jax.ShapeDtypeStruct((B, nq), f32), jax.ShapeDtypeStruct((B, nv), f32), jax.ShapeDtypeStruct((B, nu), f32),
+    npw = int(lib.get("param_words", 0))
+    gw = nu + (npw + 1 if npw else 0)
+    outs = [jax.ShapeDtypeStruct((B, nq), f32), jax.ShapeDtypeStruct((B, nv), f32), jax.ShapeDtypeStruct((B, gw), f32),
             jax.ShapeDtypeStruct((B,), jnp.int32), jax.ShapeDtypeStruct((B, aw), f32)]
-    call = jax.ffi.ffi_call(_STATE["targets"]["bwd_act"], outs)
+    call = _ffi_call("bwd_act", outs)
     r = tuple(call(tape, friction, com, act, g_qpos, g_qvel, g_act, substeps=np.int32(substeps),
                    clamp_kv=np.int32(clamp_kv), normal=np.int32(normal)))
+    if npw:
+        return r[0], r[1], r[2][:, :nu], r[4], r[3], r[2][:, nu:nu + npw], r[2][:, nu + npw]
     return r[0], r[1], r[2], r[4], r[3]
 
 
-def make_step(iterations=ITERATIONS, substeps=SUBSTEPS, clamp_kv=CLAMP_KV, normal=NORMAL, clamp_soft=None,
+def make_step(iterations=None, substeps=SUBSTEPS, clamp_kv=CLAMP_KV, normal=NORMAL, clamp_soft=None,
               grad_decay=GRAD_DECAY, kinematics=False, contacts=False, cone_mu=0.0, impulse_clip=None):
     """step(qpos, qvel, warm, ctrl, friction, com) -> (qpos', qvel', warm') with these static options, a
     jax.custom_vjp function (one per option set, so jit caches stay valid: the options are normalized first, so every
     spelling of a set gives the same function). kinematics=True: -> (qpos', qvel', warm', qpos_n, xpos, xquat,
     cvel, subtree_com), the output state's kinematics in the same call and the same VJP. cone_mu, impulse_clip: the
-    contact-gradient surrogates of the backward (backward(); a contact_surrogate build)."""
+    contact-gradient surrogates of the backward (backward(); a contact_surrogate build). The first call per
+    (iterations, substeps) runs the Newton convergence probe once (nablaengine.convergence, check_convergence;
+    $DK_WARN_NONCONV=0: off); the returned function is the same either way. iterations: None (default) 10, "model" the
+    model's opt.iterations, or a number (_iterations)."""
+    iterations = _iterations(iterations, "make_step")
     if (int(clamp_kv), int(normal)) not in VARIANTS:
         raise ValueError(f"nablaengine.jax_ffi: no adjoint variant clamp_kv={clamp_kv} normal={normal}")
     gd = float(np.float32(grad_decay))
@@ -2204,13 +2497,15 @@ def make_step(iterations=ITERATIONS, substeps=SUBSTEPS, clamp_kv=CLAMP_KV, norma
         raise ValueError(f"nablaengine.jax_ffi: grad_decay must be finite, got {grad_decay}")
     if int(init().get("act_words", 0)):
         if kinematics:
-            raise ValueError("nablaengine.jax_ffi: kinematics=True is not available with the BAM servo model yet")
+            raise ValueError("nablaengine.jax_ffi: kinematics=True is not available with an actuator state (BAM, activation states) yet")
         if int(clamp_kv) == 2:
-            raise ValueError("nablaengine.jax_ffi: the BAM servo model's adjoint takes clamp_kv 0 or 1 (the same "
-                             "there: its servo force has no kv), not the soft clamp 2")
+            raise ValueError("nablaengine.jax_ffi: the soft clamp 2 (clamp_kv=2) is not available with an actuator "
+                             "state (BAM, activation states): its adjoint takes clamp_kv 0 or 1 (the same for BAM, "
+                             "whose servo force has no kv)")
         return _make_step_act(int(iterations), int(substeps), int(clamp_kv), int(normal), gd, bool(contacts))
     sur = _sur(cone_mu, impulse_clip)
     _sur_lib(init(), sur)
+    _probe_convergence(iterations, substeps)
     return _make_step(int(iterations), int(substeps), int(clamp_kv), int(normal), _soft(clamp_kv, clamp_soft), gd,
                       bool(kinematics), bool(contacts), *(sur if sur is not None else ()))
 
@@ -2237,11 +2532,17 @@ def _make_step_act(iterations, substeps, clamp_kv, normal, grad_decay, con=False
     def step_bwd(res, cot):
         tp, friction, com, act = res
         g_q, g_v, g_a = cot[0], cot[1], cot[3]
-        dq, dv, du, da, _ = backward(tp, friction, com, g_q, g_v, substeps=substeps, clamp_kv=clamp_kv, normal=normal,
-                                     act=act, g_act=g_a)
+        r = backward(tp, friction, com, g_q, g_v, substeps=substeps, clamp_kv=clamp_kv, normal=normal, act=act,
+                     g_act=g_a)
+        dq, dv, du, da = r[:4]
         if grad_decay != 1.0:
             dq, dv, da = dq * gd, dv * gd, da * gd
-        return dq, dv, jnp.zeros_like(dv), du, jnp.zeros_like(friction), jnp.zeros_like(com), da
+        gcom, gfr = jnp.zeros_like(com), jnp.zeros_like(friction)
+        npw = int(_STATE["info"].get("param_words", 0))
+        if npw:
+            gcom = gcom.at[:, com.shape[1] - npw:].set(r[5])
+            gfr = r[6]
+        return dq, dv, jnp.zeros_like(dv), du, gfr, gcom, da
 
     step_fn.defvjp(step_fwd, step_bwd)
     return step_fn
@@ -2302,7 +2603,7 @@ def _make_step(iterations, substeps, clamp_kv, normal, clamp_soft, grad_decay, k
     return step_fn
 
 
-def step(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, substeps=SUBSTEPS, clamp_kv=CLAMP_KV,
+def step(qpos, qvel, warm, ctrl, friction, com, *, iterations=None, substeps=SUBSTEPS, clamp_kv=CLAMP_KV,
          normal=NORMAL, clamp_soft=None, grad_decay=GRAD_DECAY, kinematics=False, contacts=False, act=None, cone_mu=0.0,
          impulse_clip=None):
     """One control step, differentiable (see the module docstring): (qpos', qvel', warm'); kinematics=True:
@@ -2320,6 +2621,127 @@ def step(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, subste
         _act_check(init(), None if act is None else jnp.asarray(act), qpos.shape[0])
         return fn(qpos, qvel, warm, ctrl, friction, com, act)
     return fn(qpos, qvel, warm, ctrl, friction, com)
+
+
+def rollout(qpos, qvel, warm, ctrl_seq, friction, com, *, iterations=None, substeps=SUBSTEPS, kinematics=False,
+            info=False, parent=None, bodies=None):
+    """H control steps of B worlds in one call, forward-only (a library built with init(rollout=True), the forest
+    engine; nablaengine.rollout): ctrl_seq (H, B, nu) -> (qpos (H, B, nq), qvel (H, B, nv), the state after every
+    control step, warm' (B, nv), the warm start after the last one), bitwise H calls of step / forward with the same
+    forward mode (split, or the fused k_substep with $DK_FOREST_FUSED=1: then one kernel launch for the whole
+    rollout). No tape and no gradient: not differentiable (no custom_vjp; jax.grad through it fails). kinematics=True:
+    also the kinematics outputs of every step's state, (H, B, ...) each (kinematics_forward on the H * B states, one
+    more call); info=True: also the forward info per step (H, B, 4) int32 (Newton iterations of the last substep,
+    contacts, rows, overflow flags), last. iterations: as step's (None: 10, "model", or a number). parent (B,) int32:
+    world i starts from row parent[i] of qpos, qvel, warm, friction and com, which then have S rows each (any S >= 1;
+    indices in [0, S)); bitwise an XLA gather of those rows followed by the rollout. bodies (sequence of body ids, with
+    kinematics=True): the per-body kinematics outputs (xpos, xquat, cvel, subtree_com) keep only those bodies,
+    (H, B, len(bodies), ...)."""
+    import jax
+    import jax.numpy as jnp
+    iterations = _iterations(ITERATIONS if iterations is None else iterations, "rollout")
+    lib = init()
+    if "rollout" not in _STATE["targets"]:
+        raise ValueError("nablaengine.jax_ffi.rollout: the library has no rollout entry (init(..., rollout=True))")
+    if bodies is not None and not kinematics:
+        raise ValueError("nablaengine.jax_ffi.rollout: bodies needs kinematics=True")
+    if parent is not None:
+        B = ctrl_seq.shape[1]
+        if parent.dtype != jnp.int32 or tuple(parent.shape) != (B,):
+            raise TypeError(f"nablaengine.jax_ffi.rollout: parent must be int32 ({B},) (ctrl_seq's worlds)")
+        S = qpos.shape[0]
+        for name, x in (("qvel", qvel), ("warm", warm), ("friction", friction), ("com", com)):
+            if x.shape[0] != S:
+                raise ValueError(f"nablaengine.jax_ffi.rollout: {name} has {x.shape[0]} rows, qpos {S}")
+        qpos, qvel, warm, friction, com = (jnp.take(x, parent, axis=0) for x in (qpos, qvel, warm, friction, com))
+    H, B = ctrl_seq.shape[0], qpos.shape[0]
+    nq, nv, nu = lib["nq"], lib["nv"], lib["nu"]
+    for name, x, shape in (("qpos", qpos, (B, nq)), ("qvel", qvel, (B, nv)), ("warm", warm, (B, nv)),
+                           ("ctrl_seq", ctrl_seq, (H, B, nu)), ("friction", friction, (B,)),
+                           ("com", com, (B, _com_words()))):
+        _check(name, x, shape)
+    f32 = jnp.float32
+    outs = [jax.ShapeDtypeStruct((H, B, nq), f32), jax.ShapeDtypeStruct((H, B, nv), f32),
+            jax.ShapeDtypeStruct((B, nv), f32), jax.ShapeDtypeStruct((H, B, 4), jnp.int32)]
+    qs, vs, w, inf = _ffi_call("rollout", outs, B)(
+        qpos, qvel, warm, ctrl_seq, friction, com, iterations=np.int32(iterations), substeps=np.int32(substeps))
+    res = (qs, vs, w)
+    if kinematics:
+        k = kinematics_forward(qs.reshape(H * B, nq), vs.reshape(H * B, nv), jnp.tile(com, (H, 1)))
+        k = tuple(x.reshape((H, B) + x.shape[1:]) for x in k)
+        if bodies is not None:
+            ids = jnp.asarray(np.asarray(bodies, np.int32))
+            k = (k[0],) + tuple(jnp.take(x, ids, axis=2) for x in k[1:])
+        res += k
+    return res + ((inf,) if info else ())
+
+def _ext_key(rollout):
+    from nablaengine import rollout_ext as _ext
+    return _ext.key_of(rollout)
+
+
+def _ext_api():
+    from nablaengine import rollout_ext as _ext
+    return _ext.API
+
+
+def ext_call(kind, out_structs, B=None):
+    """A rollout extension's FFI handler kind (from its handlers()) as jax.ffi.ffi_call(target, out_structs); B: the
+    batch (default the first output's leading dimension). nablaengine.rollout_ext."""
+    if kind not in _STATE.get("targets", {}):
+        raise ValueError(f"nablaengine.jax_ffi.ext_call: no handler {kind!r} in this build (init(rollout=<extension>))")
+    return _ffi_call(kind, out_structs, B)
+
+
+def build_info():
+    """The current build's info dict (init()'s result: nq, nv, nu, rollout_seq, rollout_ext, ext_api, ...)."""
+    return init()
+
+
+def ext_symbol(name):
+    """The ctypes function name of the built library (an extension's extern "C" host entry, e.g. a resident-count
+    query; prefix the forward unit's symbols with build_info()["forward_unit"])."""
+    init()
+    return getattr(_STATE["lib"], name)
+
+
+def resolve_iterations(iterations, where="rollout"):
+    """The Newton iteration count an entry uses for iterations (None: the default 10, "model", or a number)."""
+    return _iterations(ITERATIONS if iterations is None else iterations, where)
+
+
+def check_shape(name, x, shape):
+    """Raise unless x has the shape (as every entry checks its inputs)."""
+    _check(name, x, shape)
+
+
+def rollout_extension():
+    """The rollout extension of the current build (init(rollout=<extension>); None without one)."""
+    init()
+    return _STATE.get("rollout_ext")
+
+
+def _deprecated_mpc(name):
+    import warnings
+    warnings.warn(f"nablaengine.jax_ffi.{name} is deprecated and will be removed in the next engine version: the MPC "
+                  "kernels moved to an algorithm extension built through nablaengine.rollout_ext", DeprecationWarning, stacklevel=3)
+    from nablaengine import mpc as _mpc
+    return _mpc
+
+
+def smc_resident():
+    """Deprecated: moved to an algorithm extension (nablaengine.rollout_ext)."""
+    return _deprecated_mpc("smc_resident").smc_resident()
+
+
+def rollout_mpc(*args, **kwargs):
+    """Deprecated: moved to an algorithm extension (nablaengine.rollout_ext)."""
+    return _deprecated_mpc("rollout_mpc").rollout_mpc(*args, **kwargs)
+
+
+def smc_rollout(*args, **kwargs):
+    """Deprecated: moved to an algorithm extension (nablaengine.rollout_ext)."""
+    return _deprecated_mpc("smc_rollout").smc_rollout(*args, **kwargs)
 
 
 def scale_grad(tree, gamma):
@@ -2424,7 +2846,9 @@ def warn_overflow(d, where="nablaengine", maxcon=None, nefc=None):
         warnings.warn(f"{where}: {nc} world-steps exceeded the contact capacity ({maxcon} per world) and {nr} the "
                       f"constraint-row capacity ({nefc}); their extra contacts / rows were dropped, so those worlds miss "
                       f"support and friction forces (e.g. deep interpenetration; init(max_contacts=, max_rows=) raises "
-                      f"the capacities). See docs/api.md, Diagnostics.", RuntimeWarning, stacklevel=3)
+                      f"the capacities; if init(capacity_diag=True)'s capacity_counts stay within them, an internal "
+                      f"buffer filled instead (a pair's contact sink, the candidate list), which they do not "
+                      f"change). See docs/api.md, Diagnostics.", RuntimeWarning, stacklevel=3)
     return nc + nr
 
 
@@ -2498,6 +2922,108 @@ def last_forward(nworld=None):
     return {name: int(rec[s, i]) for i, name in enumerate(LAST)}
 
 
+def _iterations(iterations, where):
+    if type(iterations) is int:
+        return iterations
+    from nablaengine import convergence
+    info = init()
+    return convergence.resolve_iterations(iterations, info.get("opt_iterations"), f"nablaengine.jax_ffi.{where}",
+                                          key=("jax", info["key"]), stacklevel=4)[0]
+
+
+def _off_flags():
+    return int(engines.modules(_STATE["m"]).tape.layout(_STATE["m"])["flags"][0])
+
+
+def _g1_class():
+    return _STATE.get("m") is not None and engines.is_g1_class(_STATE["m"])
+
+
+def _tolerance():
+    return float(np.float32(_STATE["m"].opt.tolerance)) if _STATE.get("m") is not None else None
+
+
+def _convergence(qpos, qvel, warm, ctrl, friction, com, iterations, substeps, steps, act=None):
+    import jax.numpy as jnp
+    rw, off = int(_STATE["info"]["rec_words"]), _off_flags()
+    flags, niter = [], []
+    for _ in range(int(steps)):
+        r = forward(qpos, qvel, warm, ctrl, friction, com, iterations=iterations, substeps=substeps, tape=True,
+                    act=act)
+        if act is not None:
+            qpos, qvel, warm, act, info, tp = r[0], r[1], r[2], r[3], r[4], r[-1]
+        else:
+            qpos, qvel, warm, info, tp = r[0], r[1], r[2], r[3], r[-1]
+        B = info.shape[0]
+        rec = jnp.reshape(tp, (B, substeps, rw))[:, :, off]
+        flags.append(np.asarray(rec).view(np.uint32))
+        niter.append(np.asarray(info[:, 0]))
+    return np.stack(flags), np.stack(niter)
+
+
+def check_convergence(qpos, qvel, warm, ctrl, friction, com, *, iterations=None, substeps=SUBSTEPS, steps=1,
+                      act=None, warn=True):
+    """The Newton solver's convergence on given states (host sync; call outside jit): steps eager forward calls
+    from (qpos, qvel, warm, ctrl, friction, com[, act]) with the tape, whose FLAG_NONCONV marks each substep whose
+    iterations ran out before the stopping test (opt.tolerance) held. Returns nablaengine.convergence.summarize's
+    dict (states, nonconv, at_cap, worlds_nonconv) plus exceeds (nonconv above the threshold, DK_WARN_NONCONV_THRESHOLD,
+    default 0.05); warn=True also issues the NonConvergenceWarning then (every call, unlike the step functions'
+    once-per-configuration probe). The device counters (diagnostics()) count these calls."""
+    from nablaengine import convergence
+    init()
+    iterations = _iterations(iterations, "check_convergence")
+    f, n = _convergence(qpos, qvel, warm, ctrl, friction, com, int(iterations), int(substeps), steps, act)
+    s = convergence.summarize(f, n, iterations)
+    s["exceeds"] = convergence.report(s, int(iterations), int(substeps), _tolerance(), "nablaengine.jax_ffi",
+                                      "states", warn=warn, g1_class=_g1_class())
+    return s
+
+
+def _probe_convergence(iterations, substeps):
+    from nablaengine import convergence
+    if not convergence.enabled() or not _STATE:
+        return None
+    if not convergence.first_time(("jax", _STATE["info"]["key"], int(iterations), int(substeps))):
+        return None
+    try:
+        import jax
+        import jax.numpy as jnp
+        info, m = _STATE["info"], _STATE["m"]
+        com = convergence.probe_com(info, m, _STATE.get("params"), info.get("foot_pairs", ()), info.get("com_body"))
+        if com is None:
+            return None
+        with jax.ensure_compile_time_eval():
+            before = np.asarray(_diag_fn(False)())
+            q, v, u = convergence.probe_states(m)
+            B = q.shape[0]
+            f, n = _convergence(jnp.asarray(q), jnp.asarray(v), jnp.zeros((B, m.nv), jnp.float32), jnp.asarray(u),
+                                jnp.ones((B,), jnp.float32), jnp.asarray(com), int(iterations), int(substeps),
+                                convergence.PROBE_STEPS)
+            if not before.any():
+                np.asarray(_diag_fn(True)())
+        s = convergence.summarize(f, n, iterations)
+        convergence.report(s, int(iterations), int(substeps), _tolerance(), "nablaengine.jax_ffi", stacklevel=4,
+                           g1_class=_g1_class())
+        return s
+    except Exception:
+        return None
+
+
+def _bounds_model(m, params, com_body):
+    if not params:
+        return m
+    from nablaengine._optional import FOREST, load
+    if "object_size" in params.fields:
+        object_size = load("nablaengine.forest_engine", FOREST, "object_size")
+        params = object_size.resolve(m, params, com_body)
+        m = object_size.bound_model(m, params)
+    if "object_pool" in params.fields:
+        object_pool = load("nablaengine.forest_engine", FOREST, "object_pool")
+        params = object_pool.resolve(m, params)
+        m = object_pool.bound_model(m, params)
+    return m
+
+
 def check_model(mjm, foot_pairs=None, torso_id=None):
     """Raise ValueError unless the MjModel mjm (with its foot-floor pair indices and torso body id) is a model its
     engine supports (engines.require: nablaengine.model.capability's G1 engine scope or forest scope, UnsupportedModel,
@@ -2514,6 +3040,8 @@ def check_model(mjm, foot_pairs=None, torso_id=None):
         mjm = _bam.prepare(mjm, _STATE["bam"])
     E = engines.modules(mjm)
     com = info.get("com_body", capability.COM_BODY)
+    if E.forest:
+        mjm = _bounds_model(mjm, _STATE.get("params"), com)
     if E.name != info.get("engine", engines.G1):
         raise ValueError(f"nablaengine.jax_ffi: the model is one for the {E.name} engine, the library's is for the "
                          f"{info.get('engine')} engine (nablaengine.engines; init(model=, foot_pairs=) builds it for "
@@ -2557,8 +3085,10 @@ class EnginePhysics:
     """A batched physics object for a model: EnginePhysics(mjm, nworld, foot_pairs, torso_id, ...) with .step(qpos,
     qvel, warm, ctrl, friction, com), .stats() (the last forward call's high-water marks: nacon, naconmax, nefc_max,
     njmax), .nconmax / .njmax (the engine's per-world contact and constraint-row capacities) and .diagnostics() (the
-    cumulative counters). nworld is the batch size stats() reports (the library serves any B); iterations default to
-    mjm.opt.iterations; clamp_kv, normal, clamp_soft, grad_decay and kinematics as make_step's (grad_decay: the
+    cumulative counters). nworld is the batch size stats() reports (the library serves any B); iterations: the Newton
+    iterations, default 10 whatever mjm.opt.iterations says (a SolverSettingWarning once when it differs), "model"
+    for mjm.opt.iterations (MuJoCo / MuJoCo Warp semantics), .solver the effective settings
+    (provenance.run_info); clamp_kv, normal, clamp_soft, grad_decay and kinematics as make_step's (grad_decay: the
     physics-only form of the gradient decay, see the module docstring; kinematics=True: .step also returns the output
     state's qpos_n, xpos, xquat, cvel, subtree_com). The model constants come from the fixtures (init()), and mjm (with
     foot_pairs and torso_id) must then be the same model (check_model, else ValueError), unless use_model=True: then
@@ -2607,7 +3137,11 @@ class EnginePhysics:
                 check_model(mjm, foot_pairs, torso_id)
         self.nworld = None if nworld is None else int(nworld)
         self.nconmax, self.njmax = int(self.info["maxcon"]), int(self.info["nefc"])
-        self.iterations = int(iterations or (mjm.opt.iterations if mjm is not None else ITERATIONS))
+        from nablaengine import convergence, provenance
+        mit = int((mjm if mjm is not None else _STATE["m"]).opt.iterations)
+        self.iterations, src = convergence.resolve_iterations(iterations, mit, "nablaengine.jax_ffi.EnginePhysics",
+                                                              key=("jax", self.info["key"]))
+        self.solver = provenance.run_info(self.iterations, src, mit, self.info.get("tolerance"), int(substeps))
         self.options = dict(iterations=self.iterations, substeps=int(substeps), clamp_kv=int(clamp_kv),
                             normal=int(normal), clamp_soft=_soft(clamp_kv, clamp_soft),
                             grad_decay=float(np.float32(grad_decay)), kinematics=bool(kinematics),

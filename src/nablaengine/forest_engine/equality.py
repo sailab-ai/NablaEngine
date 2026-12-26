@@ -555,9 +555,9 @@ def _shared_hooks():
         ("__device__ __forceinline__ int row_piece(int r, float x, float D, float F, float* ds, float* dd) {\n",
          "__device__ __forceinline__ int row_piece(int r, float x, float D, float F, float* ds, float* dd) {\n"
          "  if (F < 0.f) { *ds = D * x; *dd = D; return 1; }  // an equality row (row_floss -1): always quadratic\n"),
-        ("  return NFLOSS > 0 && r < NFLOSS ? c_floss[s.efc_a[r]] : 0.f;\n",
+        ("  return NFLOSS > 0 && r < NFLOSS ? @@acc:row_floss(r)@@ : 0.f;\n",
          "  if ((unsigned)(r - s.nefc_dof) < (unsigned)NEQR) return -1.f;  // equality rows: row_piece's quadratic piece\n"
-         "  return NFLOSS > 0 && r < NFLOSS ? c_floss[s.efc_a[r]] : 0.f;\n"),
+         "  return NFLOSS > 0 && r < NFLOSS ? @@acc:row_floss(r)@@ : 0.f;\n"),
         ("  SUBPROF(21);\n  SUBPROF(22);\n",
          "#pragma unroll\n  for (int t = 0; t < 2; t++)\n    if (lane + 32 * t < NV) eq_jtf(s, f, lane + 32 * t, acc[t]);\n"
          "  SUBPROF(21);\n  SUBPROF(22);\n"),

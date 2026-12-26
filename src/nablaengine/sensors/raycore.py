@@ -7,13 +7,15 @@ pos + rot off, direction rot dir (dir unit, off / dir (N, 3)); it is cast agains
              hit; heightfields by a DDA over their cells (two triangles per cell, MuJoCo Warp's ray_hfield split along
              the (c, r)-(c+1, r+1) diagonal) plus their base box and side walls, as ray_hfield;
   floor      optionally the plane z = floor_z;
-  objects    per-world boxes (B, K, 15: pos, rot row major, half sizes; half size 0 = absent);
+  objects    per-world primitives (B, K, 15: pos, rot row major, size 3; size[0] 0 = absent): a box (half sizes), or
+             with size[2] < 0 a capsule (radius, half length along its z axis; size[1] > 0) or a sphere (radius;
+             size[1] = 0) (pool_rows);
   robot      triangle meshes, one per robot geom, each with a BVH (bvh.py), posed per world by its body's pose (xpos
              (B, nbody, 3), xquat (B, nbody, 4)) and the geom's local pose; meshes of exclude_body are skipped (the
              sensor's own body, as mjlab's RayCastSensor exclude_parent_body).
 Output per ray: dist (the nearest hit's distance along the ray, -1 for none or beyond max_distance), id (int32: ID_*
-category | index; -1 none) and the world normal. Ray-box and ray-triangle tests follow MuJoCo Warp's ray.py
-(ray_box, _ray_triangle; github.com/google-deepmind/mujoco_warp, Apache License 2.0) for the terrain and objects; the
+category | index; -1 none) and the world normal. Ray-box, ray-sphere, ray-capsule and ray-triangle tests follow MuJoCo Warp's ray.py
+(ray_box, ray_sphere, ray_capsule, _ray_triangle; github.com/google-deepmind/mujoco_warp, Apache License 2.0) for the terrain and objects; the
 robot's triangles use the two-sided Moller-Trumbore test (MuJoCo's mju_rayMesh also tests every face from both sides)."""
 import hashlib
 import os
@@ -157,6 +159,66 @@ __device__ float tr_box(const float* pos, const float* R, const float* sz, const
     mv3(R, nl, nrm);
   }
   return x;
+}
+
+// both roots of a x^2 + 2 b x + c = 0 (MuJoCo Warp's _ray_quad's x; -1 both without a real pair)
+__device__ __forceinline__ void tr_quad2(float a, float b, float c, float* x) {
+  float det = b * b - a * c;
+  if (det < TR_MINVAL) { x[0] = x[1] = -1.f; return; }
+  det = sqrtf(det);
+  const float den = tr_div(1.f, a);
+  x[0] = (-b - det) * den;
+  x[1] = (-b + det) * den;
+}
+
+// ray_sphere / ray_capsule (MuJoCo Warp): sz = (radius, half length along the local z axis; 0: a sphere), nrm world
+__device__ float tr_round(const float* pos, const float* R, const float* sz, const float* pnt, const float* vec,
+                          float* nrm) {
+  for (int k = 0; k < 3; k++) nrm[k] = 0.f;
+  const float r = sz[0], h = sz[1], rs = r + h;
+  float dif[3] = {pnt[0] - pos[0], pnt[1] - pos[1], pnt[2] - pos[2]};
+  const float ds = tr_quad(dot3(vec, vec), dot3(vec, dif), dot3(dif, dif) - rs * rs);
+  if (ds < 0.f) return -1.f;
+  if (!(h > 0.f)) {
+    float n[3];
+    for (int k = 0; k < 3; k++) n[k] = pnt[k] + vec[k] * ds - pos[k];
+    const float il = rsqrtf(fmaxf(dot3(n, n), 1e-30f));
+    for (int k = 0; k < 3; k++) nrm[k] = n[k] * il;
+    return ds;
+  }
+  float lp[3], lv[3], xx[2];
+  mtv3(R, dif, lp);
+  mtv3(R, vec, lv);
+  float x = -1.f;
+  int part = 0;
+  const float r2 = r * r;
+  float a = lv[0] * lv[0] + lv[1] * lv[1];
+  float b = lv[0] * lp[0] + lv[1] * lp[1], c = lp[0] * lp[0] + lp[1] * lp[1] - r2;
+  const float sol = tr_quad(a, b, c);
+  if (sol >= 0.f && fabsf(lp[2] + sol * lv[2]) <= h) x = sol;
+  float ld[3] = {lp[0], lp[1], lp[2] - h};
+  a += lv[2] * lv[2];
+  tr_quad2(a, dot3(lv, ld), dot3(ld, ld) - r2, xx);
+  for (int i = 0; i < 2; i++)
+    if (xx[i] >= 0.f && lp[2] + xx[i] * lv[2] >= h && (x < 0.f || xx[i] < x)) { x = xx[i]; part = 1; }
+  ld[2] = lp[2] + h;
+  tr_quad2(a, dot3(lv, ld), dot3(ld, ld) - r2, xx);
+  for (int i = 0; i < 2; i++)
+    if (xx[i] >= 0.f && lp[2] + xx[i] * lv[2] <= -h && (x < 0.f || xx[i] < x)) { x = xx[i]; part = -1; }
+  if (x >= 0.f) {
+    float nl[3] = {lp[0] + lv[0] * x, lp[1] + lv[1] * x, part == 0 ? 0.f : lp[2] + lv[2] * x - h * float(part)};
+    const float il = rsqrtf(fmaxf(dot3(nl, nl), 1e-30f));
+    for (int k = 0; k < 3; k++) nl[k] *= il;
+    mv3(R, nl, nrm);
+  }
+  return x;
+}
+
+// an object row (pos 3, rotation row major 9, size 3): a box (half sizes) unless size[2] < 0, then a capsule (radius,
+// half length along its z axis) if size[1] > 0, else a sphere (radius); the caller skips rows with size[0] <= 0
+__device__ __forceinline__ float tr_obj(const float* b, const float* pnt, const float* vec, float* all, float* nrm) {
+  if (!(b[14] < 0.f)) return tr_box(b, b + 3, b + 12, pnt, vec, all, nrm);
+  return tr_round(b, b + 3, b + 12, pnt, vec, nrm);
 }
 
 // _ray_triangle (MuJoCo Warp; local frame; b0, b1: the orthogonal basis of the ray direction)
@@ -485,7 +547,7 @@ __global__ void __launch_bounds__(RAY_BLOCK, STATIC_MINB) k_rays_static(Scene S,
     const float* b = S.obj + ((size_t)w * S.nobj + k) * 15;
     if (!(b[12] > 0.f)) continue;
     float all[6], nn[3];
-    take(tr_box(b, b + 3, b + 12, p, v, all, nn), ID_OBJECT + k, nn, &best, &bid, bn);
+    take(tr_obj(b, p, v, all, nn), ID_OBJECT + k, nn, &best, &bid, bn);
   }
   if (best > maxd) { best = -1.f; bid = -1; }
   dist[tid] = best;
@@ -600,6 +662,42 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(DkSceneRays, scene_rays_impl,
                                   .Ret<BufF>().Ret<ffi::Buffer<ffi::S32>>().Ret<BufF>().Ret<BufF>()
                                   .Ret<ffi::Buffer<ffi::S32>>());
 """
+
+
+
+def object_rows(xp, pos, rot, size, types):
+    """Object rows (B, K, 15) for cast(objects=) from MuJoCo-style primitives: pos (B, K, 3), rot (B, K, 3, 3) (world),
+    size (B, K, 3) as MuJoCo's geom_size, types (K,) MuJoCo geom types (6 box, 3 capsule, 2 sphere); a size[0] of 0
+    leaves the slot out. xp: numpy, jax.numpy or torch (differentiable in pos and rot)."""
+    rnd = xp.asarray([int(t) in (2, 3) for t in types]) if xp.__name__ != "torch" else \
+        xp.tensor([int(t) in (2, 3) for t in types], device=pos.device)
+    sz = xp.stack([size[..., 0], size[..., 1], xp.where(rnd, -1.0, size[..., 2])], -1)
+    rr = rot.reshape(rot.shape[:-2] + (9,)) if xp.__name__ != "torch" else rot.reshape(*rot.shape[:-2], 9)
+    return xp.concatenate([pos, rr, sz], -1) if xp.__name__ != "torch" else xp.cat([pos, rr, sz], -1)
+
+
+def _quat_mat(xp, q):
+    n2 = (q * q).sum(-1, keepdim=True) if xp.__name__ == "torch" else (q * q).sum(-1, keepdims=True)
+    q = q / xp.sqrt(n2)
+    qw, qx, qy, qz = q[..., 0], q[..., 1], q[..., 2], q[..., 3]
+    st = xp.stack
+    return st([st([1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw)], -1),
+               st([2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw)], -1),
+               st([2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy)], -1)], -2)
+
+
+def pool_rows(xp, block, types, body_pos, body_quat):
+    """Object rows (B, K, 15) of the primitive pool (PhysicsParams object_pool) for cast(objects=): block (B, 11 K) the
+    pool's words (per slot size 3, body-frame pos 3, quat 4 (w, x, y, z), on 1), types (K,) PhysicsParams.pool_types(),
+    body_pos (B, 3) / body_quat (B, 4) the pool body's world pose (the kinematics' xpos / xquat of the body). Slots
+    that are off are left out. xp: numpy, jax.numpy or torch (differentiable in the body pose and the words)."""
+    K = len(types)
+    w = block.reshape(block.shape[0], K, 11)
+    Rb = _quat_mat(xp, body_quat)
+    pos = body_pos[:, None, :] + (Rb[:, None, :, :] @ w[..., 3:6, None])[..., 0]
+    rot = Rb[:, None, :, :] @ _quat_mat(xp, w[..., 6:10])
+    size = w[..., 0:3] * (w[..., 10:11] > 0.5)
+    return object_rows(xp, pos, rot, size, types)
 
 
 def cache_dir():

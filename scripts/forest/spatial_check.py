@@ -10,7 +10,8 @@ from world sites onto the floating arm), bodies (the elbow with two hinges, one 
 splits; a jointless plate on the upper arm with a site and a wrap sphere that frame / subtree sensors name: the converter
 moves the frame sensors to sites and drops the subtree one, so the plate fuses; tendons over both and a motor), packed (1250 short spring tendons and one over all four dofs, a motor and a
 position actuator: over forest_engine.spatial.MAX_TS_WORDS in the KTEN-strided storage, so the build takes the packed
-layout). States: scripts/eq/connect_check.py's corpus (MuJoCo C rollouts with random
+layout), friction / friction_stick (tendon frictionloss rows: a site path, a sphere wrap and a fixed tendon in the
+spatial build, joint motors; small and large bounds). States: scripts/eq/connect_check.py's corpus (MuJoCo C rollouts with random
 velocities and controls). One engine library per process: one scene per run (--scene), or --all (subprocesses).
 
   kin   the engine's L and J (substep_pre's storage, a small CUDA program) against MuJoCo Warp (mjw_tendon.py run by
@@ -112,6 +113,14 @@ SCENES["bodies"] = """<tendon>
   <framequat name="tip_q" objtype="site" objname="d1" reftype="xbody" refname="plate"/>
   <subtreecom name="plate_com" body="plate"/>
 </sensor>"""
+_FRICTION = """<tendon>
+  <spatial name="r1" frictionloss="F1" damping="0.1"><site site="w0"/><site site="a1"/><site site="b1"/><site site="c1"/><site site="d1"/></spatial>
+  <spatial name="r2" frictionloss="F2" solreffriction="0.01 1" solimpfriction="0.92 0.97 0.001"><site site="a1"/><geom geom="wsph"/><site site="b1"/><site site="d1"/></spatial>
+  <fixed name="r3" frictionloss="F3"><joint joint="h2" coef="1"/><joint joint="h4" coef="0.5"/></fixed>
+</tendon>
+<actuator><motor joint="h1" ctrlrange="-2 2"/><motor joint="h2" ctrlrange="-1 1"/><motor joint="s3" ctrlrange="-2 2"/></actuator>"""
+SCENES["friction"] = _FRICTION.replace("F1", "0.3").replace("F2", "0.2").replace("F3", "0.1")
+SCENES["friction_stick"] = _FRICTION.replace("F1", "3").replace("F2", "2").replace("F3", "1")
 SCENES["packed"] = _packed_block()
 EULER = {"pulley"}
 
@@ -346,6 +355,7 @@ def mjw_steps(m, q, v, u, n, py):
 def cmd_fwd(a, cv):
     m = cv.model
     q, v, u = cc.corpus(cv.original, a.states, a.seed)
+    v = (v * np.float32(a.vel_scale)).astype(np.float32)
     info = cc.engine_init(m)
     out, ok = {}, True
     for n in (1, 4):
@@ -367,6 +377,7 @@ def cmd_fwd(a, cv):
 def cmd_fd(a, cv):
     m = cv.model
     q, v, u = cc.corpus(cv.original, a.states, a.seed)
+    v = (v * np.float32(a.vel_scale)).astype(np.float32)
     info = cc.engine_init(m)
     mm = cg.tight(m)
     out, ok = {}, True
@@ -403,6 +414,7 @@ def main():
     ap.add_argument("--states", type=int, default=64)
     ap.add_argument("--substeps", type=int, nargs="+", default=[1, 4])
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--vel-scale", type=float, default=1.0, help="scale the corpus' qvel (fwd, fd)")
     ap.add_argument("--mjw-python", default="", help="a Python with mujoco_warp (3.17) for the kin / fwd reference")
     ap.add_argument("--out", default="")
     a = ap.parse_args()
@@ -410,7 +422,8 @@ def main():
         res, ok = {}, True
         for sc in SCENES:
             argv = [sys.executable, __file__, a.cmd, "--scene", sc, "--states", str(a.states), "--seed", str(a.seed),
-                    "--substeps", *map(str, a.substeps)] + (["--mjw-python", a.mjw_python] if a.mjw_python else [])
+                    "--substeps", *map(str, a.substeps), "--vel-scale", str(a.vel_scale)]
+            argv += ["--mjw-python", a.mjw_python] if a.mjw_python else []
             r = subprocess.run(argv, capture_output=True, text=True)
             try:
                 res[sc] = json.loads(r.stdout)
@@ -422,7 +435,8 @@ def main():
     else:
         cv = load_scene(a.scene)
         res, ok = dict(kin=cmd_kin, fwd=cmd_fwd, fd=cmd_fd)[a.cmd](a, cv)
-        rep = dict(command=a.cmd, scene=a.scene, states=a.states, seed=a.seed, result=res, notes=cv.notes)
+        rep = dict(command=a.cmd, scene=a.scene, states=a.states, seed=a.seed, vel_scale=a.vel_scale, result=res,
+                   notes=cv.notes)
     from nablaengine import provenance
     rep["provenance"] = provenance.provenance()
     rep["pass"] = bool(ok)

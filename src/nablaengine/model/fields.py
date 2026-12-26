@@ -142,7 +142,7 @@ FIELDS = {
     "opt.integrator": _f("checked", "H23"), "opt.cone": _f("checked", "H18"),
     "opt.jacobian": _f("irrelevant", note="MuJoCo's dense / sparse representation"),
     "opt.solver": _f("checked", "H24a"),
-    "opt.iterations": _f("consumed", note="the default of EnginePhysics' iterations (a call option)"),
+    "opt.iterations": _f("consumed", note="read only with iterations='model' (a call option, default 10)"),
     "opt.ls_iterations": _f("irrelevant", note="the engine's line search is exact (at most 40 steps)"),
     "opt.noslip_iterations": _f("checked", "H24b"),
     "opt.ccd_iterations": _f("checked", "H14d", "native CCD: box-box only (MuJoCo Warp's GJK / EPA, whose converged "
@@ -193,7 +193,8 @@ PREFIXES = (
                                  "forest_engine.equality)")),
     ("tendon_", _f("checked", "H25", "tendons (ntendon = 0; the forest engine reads the fixed tendons' adr, num, "
                                      "limited, range, margin, solref_lim, solimp_lim, invweight0, length0, stiffness, "
-                                     "lengthspring, damping, armature, frictionloss: H25t, forest_engine.tendon)")),
+                                     "lengthspring, damping, armature, frictionloss, solref_fri, solimp_fri: H25t, "
+                                     "forest_engine.tendon)")),
     ("ten_J_", _f("checked", "H25", "tendons")),
     ("wrap_", _f("checked", "H25", "tendon wraps (nwrap = 0; the forest engine reads the fixed tendons' wrap_type, "
                                    "objid, prm: H25 / H25t)")),

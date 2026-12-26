@@ -3,7 +3,7 @@ forest engine's text, applied by world_params.apply_params on a parameter build 
 the text unchanged)."""
 
 FIELDS = ("dof_frictionloss", "frictionloss_solref", "frictionloss_solimp")
-ROW_FLOSS_READ = "c_floss[s.efc_a[r]]"
+ROW_FLOSS_READ = "@@acc:row_floss(r)@@"
 STATE_PTR = "  const float* dampw;\n"
 STATE_PTR_NEW = STATE_PTR + "  const float* flossw;  // the world's frictionloss bounds (forest_engine.floss)\n"
 NT_PTR = "  const float* dampw;  // in Hand (world_params)\n"
@@ -94,6 +94,11 @@ def active(params):
     return bool(params) and any(f in params.fields for f in FIELDS)
 
 
+def _load(src, n):
+    from nablaengine.features import hooks
+    return hooks.put(src, "world.load", LOAD_NEW[len(LOAD):], hooks.rank("world.load", "floss.ptr"), n, "floss")
+
+
 def apply(src, m, params, part):
     """src with the per-world frictionloss edits (params has one of FIELDS; part "engine" or "host": world_params'
     parts, after its own edits). The kinematics are unchanged."""
@@ -104,9 +109,12 @@ def apply(src, m, params, part):
         if not bound:
             return src
         _count(src, LOAD, None, "the parameters' load")
-        _count(src, SPLIT_COPY, 1, "k_pre's Hand copy")
-        _count(src, SPLIT_PTR, 1, "k_post's Hand pointers")
-        return src.replace(LOAD, LOAD_NEW).replace(SPLIT_COPY, SPLIT_COPY_NEW).replace(SPLIT_PTR, SPLIT_PTR_NEW)
+        from nablaengine.features import hooks
+        src = hooks.put_inline(src, "split.to_hand.dof", " g.flossw[i] = s.flossw[i];",
+                               hooks.rank("split.to_hand.dof", "floss.flossw"), 1, "floss")
+        src = hooks.put_inline(src, "split.from_hand.ptr", " s.flossw = g.flossw;",
+                               hooks.rank("split.from_hand.ptr", "floss.flossw"), 1, "floss")
+        return _load(src, None)
     from nablaengine.forest_engine import step
     lay = params.layout(m.nv)
     off = lambda f: lay[f][0] if f in lay else -1
@@ -121,13 +129,15 @@ def apply(src, m, params, part):
     _count(src, SUM_OLD, 1, "the frictionloss rows' adjoint count")
     src = src.replace(LOOP_OLD, LOOP_NEW).replace(SUM_OLD, SUM_NEW)
     if bound:
-        _count(src, STATE_PTR, 3, "the states' dampw")
-        _count(src, NT_PTR, 1, "SimNT's dampw")
-        _count(src, HAND, 1, "Hand's dampw")
         _count(src, LOAD, 1, "the adjoint's parameter load")
         _count(src, ROW_FLOSS_READ, None, "row_floss's bound")
-        src = (src.replace(STATE_PTR, STATE_PTR_NEW).replace(NT_PTR, NT_PTR_NEW).replace(HAND, HAND_NEW)
-               .replace(LOAD, LOAD_NEW).replace(ROW_FLOSS_READ, "s.flossw[s.efc_a[r]]"))
+        from nablaengine.features import hooks
+        for a, b, slots in ((STATE_PTR, STATE_PTR_NEW, ("Sim.members", "SimP.members", "Adj.members")),
+                            (NT_PTR, NT_PTR_NEW, ("SimNT.hand",)), (HAND, HAND_NEW, ("Hand.members",))):
+            src = hooks.put_members(src, slots, b[len(a):], "floss.ptr")
+        src = _load(src, 1)
+        from nablaengine.features import accessors
+        src = accessors.override(src, "row_floss", "s.flossw[s.efc_a[{0}]]")
     if "frictionloss_solref" in params.fields or "frictionloss_solimp" in params.fields:
         _count(src, FWD_DECL, 1, "substep_pre's row impedance declarations")
         _count(src, FWD_KB, 1, "substep_pre's kbimp call")

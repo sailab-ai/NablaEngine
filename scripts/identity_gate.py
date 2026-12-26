@@ -99,7 +99,11 @@ FOREST_MODELS = {
 
 def ffi_units(m, foot, target, include, com_body=None, prefix=""):
     """The FFI library's units for target (jax_ffi.build_plan, jax_ffi.unit_command); prefix: before the unit names."""
-    plan = jax_ffi.build_plan(m, foot, target, com_body=com_body)
+    return plan_units(jax_ffi.build_plan(m, foot, target, com_body=com_body), target, include, prefix)
+
+
+def plan_units(plan, target, include, prefix=""):
+    """The units of a jax_ffi.build_plan result for target (also scripts/identity_runtime.py's text hashes)."""
     out = []
     for name in sorted(plan["units"]):
         cmd = jax_ffi.unit_command(name, target, plan["defines"], plan["unit_arch"], "{" + INCLUDE + "}")

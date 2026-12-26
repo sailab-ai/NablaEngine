@@ -128,7 +128,7 @@ __global__ void k_instances(OptixInstance* out, int B, int nmesh, int nobj, cons
       M[4 * r + 3] = b[r] + s[r];
     }
     I.traversableHandle = box;
-    I.visibilityMask = b[12] > 0.f ? 2 : 0;
+    I.visibilityMask = b[12] > 0.f && !(b[14] < 0.f) ? 2 : 0;  // (capsules / spheres: k_refine tests them)
   }
   for (int c = 0; c < 12; c++) I.transform[c] = M[c];
 }
@@ -197,6 +197,12 @@ __global__ void k_refine(Scene S, int B, int N, const float* pos, const float* r
       if (d < 0.f) d = t[tid];
       take(d, ID_OBJECT + kk, nn, &best, &bid, bn);
     }
+  }
+  for (int kk = 0; kk < nobj; kk++) {  // capsule and sphere objects (not in the acceleration structure)
+    const float* b = S.obj + ((size_t)w * nobj + kk) * 15;
+    if (!(b[12] > 0.f) || !(b[14] < 0.f)) continue;
+    float nn[3];
+    take(tr_round(b, b + 3, b + 12, p, v, nn), ID_OBJECT + kk, nn, &best, &bid, bn);
   }
   if (S.has_floor && fabsf(v[2]) > TR_MINVAL) {
     const float d = (S.floor_z - p[2]) / v[2], nf[3] = {0.f, 0.f, 1.f};

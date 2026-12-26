@@ -1,6 +1,7 @@
 """The fused CUDA backward of the ray gradients (sensors/raygrad): one block per world sums every ray's contribution to
 the cotangents of the sensor frame (pos 3, rot 9), of each body (position 3, rotation matrix 9) and of each object
-slot (position 3, rotation 9) in shared memory; no per-ray tangent is materialised."""
+slot (position 3, rotation 9) in shared memory; no per-ray tangent is materialised. The sums run in a fixed order (no
+float atomics), so the cotangents are bitwise the same from run to run."""
 import ctypes
 import hashlib
 import os
@@ -30,81 +31,117 @@ __device__ __forceinline__ void qmat(const float* q, float* R) {  // as G1Sensor
   R[6] = 2 * (x * z - y * w); R[7] = 2 * (y * z + x * w); R[8] = 1 - 2 * (x * x + y * y);
 }
 #define VJP_BLOCK 256
+#define VJP_WARPS (VJP_BLOCK / 32)
+// Deterministic: no float atomics. Rays go in chunks of VJP_BLOCK (thread t: ray base + t). A slot's contributions
+// within a warp are summed by the group's lowest lane in lane order (__match_any_sync), the warps' sums are added one
+// warp after the other, chunk after chunk; the sensor frame's words are per-thread sums, a fixed shuffle tree per warp,
+// then the warps in order.
 __global__ void __launch_bounds__(VJP_BLOCK) k_ray_vjp(VjpArgs A, const float* pos, const float* rot,
     const float* off, const float* dir, const float* xpos, const float* xquat, const float* obj, const int* mbody,
     const float* dist, const int* gid, const float* nrm, const float* coef, float* out) {
   extern __shared__ float sh[];
   const int w = blockIdx.x, S = 12 + 12 * (A.nbody + A.K);
+  const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+  float* shw = sh + S;  // (VJP_WARPS, 12): the warps' sensor-frame sums
   for (int i = threadIdx.x; i < S; i += blockDim.x) sh[i] = 0.f;
   __syncthreads();
   const float* P = pos + 3 * w;
   const float* R = rot + 9 * w;
   float acc[12];
   for (int k = 0; k < 12; k++) acc[k] = 0.f;
-  for (int n = threadIdx.x; n < A.N; n += blockDim.x) {
-    const long long id = (long long)w * A.N + n;
-    const float t = dist[id];
-    if (!(t >= 0.f)) continue;
-    const float* cf = coef + id * A.ncoef;
-    const float at = cf[0], av = A.ncoef > 1 ? cf[1] : 0.f, bu = A.ncoef > 1 ? cf[2] : 0.f,
-                bv = A.ncoef > 1 ? cf[3] : 0.f, an = A.ncoef > 4 ? cf[4] : 0.f;
-    if (at == 0.f && av == 0.f && bu == 0.f && bv == 0.f && an == 0.f) continue;
-    const float nn[3] = {nrm[3 * id], nrm[3 * id + 1], nrm[3 * id + 2]};
-    float xcam[3], xc[3], r[3];
-    for (int k = 0; k < 3; k++) xcam[k] = off[3 * n + k] + t * dir[3 * n + k];
-    mv3(R, xcam, xc);
-    mv3(R, dir + 3 * n, r);
-    const float den = dot3(nn, r);
-    const float ft = fabsf(den) >= A.min_cos ? at / den : 0.f;
-    float s[3] = {av * A.acam[0], av * A.acam[1], av * A.acam[2]};
-    if (bu != 0.f || bv != 0.f) {
-      if (A.ptype == 0) {
-        const float iX = 1.f / xcam[0];
-        s[0] += (bu * A.p0 * xcam[1] + bv * A.p1 * xcam[2]) * iX * iX;
-        s[1] -= bu * A.p0 * iX;
-        s[2] -= bv * A.p1 * iX;
-      } else {
-        s[0] += bu * A.p0;
-        s[1] += bv * A.p0;
-      }
-    }
-    float Rs[3], gx[3];
-    mv3(R, s, Rs);
-    for (int k = 0; k < 3; k++) gx[k] = ft * nn[k] + Rs[k] + av * A.awld[k];
-    for (int i = 0; i < 3; i++) {
-      acc[i] -= gx[i];
-      for (int j = 0; j < 3; j++) acc[3 + 3 * i + j] += xc[i] * s[j] - ft * nn[i] * xcam[j];
-    }
-    const int g = gid[id], cat = g >> 24, idx = g & 0xFFFFFF;
+  for (int base = 0; base < A.N; base += VJP_BLOCK) {
+    const int n = base + threadIdx.x;
     int slot = -1;
-    const float* sp = nullptr;
-    float RS[9];
-    if (cat == 3 && idx < A.K) {
-      slot = A.nbody + idx;
-      sp = obj + ((size_t)w * A.K + idx) * 15;
-      for (int k = 0; k < 9; k++) RS[k] = sp[3 + k];
-    } else if (cat == 4 && idx < A.nmesh) {
-      const int b = mbody[idx];
-      slot = b;
-      sp = xpos + ((size_t)w * A.nbody + b) * 3;
-      qmat(xquat + ((size_t)w * A.nbody + b) * 4, RS);
-    }
-    if (slot >= 0) {
-      float d[3], loc[3], nl[3];
-      for (int k = 0; k < 3; k++) d[k] = P[k] + xc[k] - sp[k];
-      mtv3(RS, d, loc);
-      mtv3(RS, nn, nl);
-      float* o = sh + 12 + 12 * slot;
-      for (int i = 0; i < 3; i++) {
-        atomicAdd(o + i, gx[i]);
-        for (int j = 0; j < 3; j++) atomicAdd(o + 3 + 3 * i + j, gx[i] * loc[j] - an * A.light[i] * nl[j]);
+    float sv[12];
+    do {
+      if (n >= A.N) break;
+      const long long id = (long long)w * A.N + n;
+      const float t = dist[id];
+      if (!(t >= 0.f)) break;
+      const float* cf = coef + id * A.ncoef;
+      const float at = cf[0], av = A.ncoef > 1 ? cf[1] : 0.f, bu = A.ncoef > 1 ? cf[2] : 0.f,
+                  bv = A.ncoef > 1 ? cf[3] : 0.f, an = A.ncoef > 4 ? cf[4] : 0.f;
+      if (at == 0.f && av == 0.f && bu == 0.f && bv == 0.f && an == 0.f) break;
+      const float nn[3] = {nrm[3 * id], nrm[3 * id + 1], nrm[3 * id + 2]};
+      float xcam[3], xc[3], r[3];
+      for (int k = 0; k < 3; k++) xcam[k] = off[3 * n + k] + t * dir[3 * n + k];
+      mv3(R, xcam, xc);
+      mv3(R, dir + 3 * n, r);
+      const float den = dot3(nn, r);
+      const float ft = fabsf(den) >= A.min_cos ? at / den : 0.f;
+      float s[3] = {av * A.acam[0], av * A.acam[1], av * A.acam[2]};
+      if (bu != 0.f || bv != 0.f) {
+        if (A.ptype == 0) {
+          const float iX = 1.f / xcam[0];
+          s[0] += (bu * A.p0 * xcam[1] + bv * A.p1 * xcam[2]) * iX * iX;
+          s[1] -= bu * A.p0 * iX;
+          s[2] -= bv * A.p1 * iX;
+        } else {
+          s[0] += bu * A.p0;
+          s[1] += bv * A.p0;
+        }
       }
+      float Rs[3], gx[3];
+      mv3(R, s, Rs);
+      for (int k = 0; k < 3; k++) gx[k] = ft * nn[k] + Rs[k] + av * A.awld[k];
+      for (int i = 0; i < 3; i++) {
+        acc[i] -= gx[i];
+        for (int j = 0; j < 3; j++) acc[3 + 3 * i + j] += xc[i] * s[j] - ft * nn[i] * xcam[j];
+      }
+      const int g = gid[id], cat = g >> 24, idx = g & 0xFFFFFF;
+      const float* sp = nullptr;
+      float RS[9];
+      if (cat == 3 && idx < A.K) {
+        slot = A.nbody + idx;
+        sp = obj + ((size_t)w * A.K + idx) * 15;
+        for (int k = 0; k < 9; k++) RS[k] = sp[3 + k];
+      } else if (cat == 4 && idx < A.nmesh) {
+        const int b = mbody[idx];
+        slot = b;
+        sp = xpos + ((size_t)w * A.nbody + b) * 3;
+        qmat(xquat + ((size_t)w * A.nbody + b) * 4, RS);
+      }
+      if (slot >= 0) {
+        float d[3], loc[3], nl[3];
+        for (int k = 0; k < 3; k++) d[k] = P[k] + xc[k] - sp[k];
+        mtv3(RS, d, loc);
+        mtv3(RS, nn, nl);
+        for (int i = 0; i < 3; i++) {
+          sv[i] = gx[i];
+          for (int j = 0; j < 3; j++) sv[3 + 3 * i + j] = gx[i] * loc[j] - an * A.light[i] * nl[j];
+        }
+      }
+    } while (0);
+    const unsigned grp = __match_any_sync(0xffffffffu, slot);
+    const bool lead = slot >= 0 && lane == __ffs(grp) - 1;
+    float tot[12];
+    for (int k = 0; k < 12; k++) {
+      const float x0 = slot >= 0 ? sv[k] : 0.f;
+      float v = 0.f;
+      for (int src = 0; src < 32; src++) {
+        const float x = __shfl_sync(0xffffffffu, x0, src);
+        if ((grp >> src) & 1u) v += x;
+      }
+      tot[k] = v;
+    }
+    for (int wi = 0; wi < VJP_WARPS; wi++) {
+      if (warp == wi && lead) {
+        float* o = sh + 12 + 12 * slot;
+        for (int k = 0; k < 12; k++) o[k] += tot[k];
+      }
+      __syncthreads();
     }
   }
   for (int k = 0; k < 12; k++) {
     float v = acc[k];
     for (int m = 16; m > 0; m >>= 1) v += __shfl_down_sync(0xffffffffu, v, m);
-    if ((threadIdx.x & 31) == 0) atomicAdd(sh + k, v);
+    if (lane == 0) shw[warp * 12 + k] = v;
+  }
+  __syncthreads();
+  if (threadIdx.x < 12) {
+    float v = 0.f;
+    for (int wi = 0; wi < VJP_WARPS; wi++) v += shw[wi * 12 + threadIdx.x];
+    sh[threadIdx.x] = v;
   }
   __syncthreads();
   for (int i = threadIdx.x; i < S; i += blockDim.x) out[(size_t)w * S + i] = sh[i];
@@ -113,7 +150,7 @@ extern "C" int dk_ray_vjp(cudaStream_t st, const VjpArgs* A, const float* pos, c
                           const float* dir, const float* xpos, const float* xquat, const float* obj, const int* mbody,
                           const float* dist, const int* gid, const float* nrm, const float* coef, float* out) {
   if (A->B <= 0) return 0;
-  const size_t shm = sizeof(float) * (12 + 12 * (size_t)(A->nbody + A->K));
+  const size_t shm = sizeof(float) * (12 + 12 * (size_t)(A->nbody + A->K) + 12 * VJP_WARPS);
   if (shm > 48 * 1024) return 2;
   k_ray_vjp<<<A->B, VJP_BLOCK, shm, st>>>(*A, pos, rot, off, dir, xpos, xquat, obj, mbody, dist, gid, nrm, coef, out);
   return cudaGetLastError() == cudaSuccess ? 0 : 1;

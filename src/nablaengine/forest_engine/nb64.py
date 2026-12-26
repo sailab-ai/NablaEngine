@@ -51,9 +51,9 @@ FORWARD = (
      "  if (JT_OF(b) != JFREE) {\n", 1),
     ("  if (b >= 1 && b < NB && JT_OF(b) == JFREE) {\n    float J1[10];\n",
      "  if (JT_OF(b) == JFREE) {\n    float J1[10];\n", 1),
-    ("        s.M[TRI(r0 + j, r0 + i)] = dot3(kw, n) + dot3(kv, f) + (i == j ? c_armature[r0 + j] : 0.f);\n"
+    ("        s.M[TRI(r0 + j, r0 + i)] = dot3(kw, n) + dot3(kv, f) + (i == j ? @@acc:dof_armature(r0 + j)@@ : 0.f);\n"
      "      }\n    }\n  }\n  __syncwarp();\n",
-     "        s.M[TRI(r0 + j, r0 + i)] = dot3(kw, n) + dot3(kv, f) + (i == j ? c_armature[r0 + j] : 0.f);\n"
+     "        s.M[TRI(r0 + j, r0 + i)] = dot3(kw, n) + dot3(kv, f) + (i == j ? @@acc:dof_armature(r0 + j)@@ : 0.f);\n"
      "      }\n    }\n  }\n  }  // (nb64)\n  __syncwarp();\n", 1),
     ("__device__ __forceinline__ unsigned long long support_mask(unsigned x) {",
      "__device__ __forceinline__ unsigned long long support_mask(unsigned long long x) {" + NOTE, 1),
@@ -75,8 +75,8 @@ ADJOINT = (
      "      const int p = c_parent[b], i = c_dadr[b];\n"
      "      float r[3];\n      for (int k = 0; k < 3; k++) r[k] = s.X[b][k] - s.X[p][k];\n"
      "      const float sa = s.at[i], sl = lam[i], sy = ny[i];\n", 1),
-    ("  if (b >= 1 && b < NB) {\n    float ip[3];\n    body_ipos(b, s.com, ip);\n    body_local_vjp(",
-     "  for (int b = lane; b < NB; b += 32) if (b >= 1) {" + NOTE + "\n    float ip[3];\n    body_ipos(b, s.com, ip);\n"
+    ("  if (b >= 1 && b < NB) {\n    float ip[IPN];\n    body_ipos(b, s.com, ip);\n    body_local_vjp(",
+     "  for (int b = lane; b < NB; b += 32) if (b >= 1) {" + NOTE + "\n    float ip[IPN];\n    body_ipos(b, s.com, ip);\n"
      "    body_local_vjp(", 1),
     ("    if (d == L) {\n      float bW[3], bAL[3], bA[3], bAL2[3], bA2[3], bWl[3], bVl[3], bWy[3], bVy[3], F[3], N[3], t[3], u[3];\n",
      "    for (int b = lane; b < NB; b += 32) if (c_depth[b] == L) {" + NOTE + "\n      const int p = c_parent[b];\n"
@@ -156,8 +156,10 @@ def apply(src, m, part="engine"):
                                            '(nb64: lane 0 the world)");', 1),))
     if "adj_sur_hessian(" in src:
         src = _apply(src, SURROGATE)
+    ipn = "7" if "    float ip[7];\n    body_ipos(b, s.com, ip);\n    body_local_vjp(" in src else "3"
+    adjoint = tuple((a.replace("ip[IPN]", f"ip[{ipn}]"), b.replace("ip[IPN]", f"ip[{ipn}]"), n) for a, b, n in ADJOINT)
     src = _apply(src, ((STALE_ASSERT, 'static_assert(NB <= 64, "the contact reduction: two passes, the bodies lane and '
-                                      'lane + 32 (nb64)");', 1),) + FORWARD + ADJOINT)
+                                      'lane + 32 (nb64)");', 1),) + FORWARD + adjoint)
     if "#ifdef DK_ADJ_DEBUG" in src and "__device__ void adj_residual(" in src:
         src = _apply(src, ADJ_DEBUG)
     return reduction(src)

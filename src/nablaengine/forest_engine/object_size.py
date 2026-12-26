@@ -6,6 +6,9 @@ import re
 
 import numpy as np
 
+from nablaengine.features.threading import (_FN, _aliases, _calls, _close, _has_state, _mask,
+                                            functions, thread)
+
 FIELD = "object_size"
 
 
@@ -86,85 +89,10 @@ def defines(m, params):
             "#define GIX(p) ((p) == osz ? OSZ_G : (int)((p) - c_gsize) / 3)  // the geom of a size pointer (object_size)\n")
 
 
-_FN = re.compile(r"(?:__device__|__global__)[^;{}()#]*?\b([A-Za-z_]\w*)\s*\(")
 _GSIZE = re.compile(r"c_gsize \+ 3 \* (\w+(?:\(\w+\))?)")
+_GWORD = re.compile(r"c_gsize\[3 \* (\w+)(?: \+ ([12]))?\]")
 _GINDEX = re.compile(r"\(int\)\((\w+) - c_gsize\) / 3")
 _OSZ_ARG = "const float* osz, "
-
-
-def _close(src, i, o, c):
-    d = 0
-    for j in range(i, len(src)):
-        if src[j] == o:
-            d += 1
-        elif src[j] == c:
-            d -= 1
-            if d == 0:
-                return j + 1
-    raise RuntimeError("object_size: unbalanced text")
-
-
-def _mask(src):
-    out, stack = [], []
-    for line in src.split("\n"):
-        t = line.strip()
-        if t.startswith("#"):
-            d = t[1:].split()[0] if len(t) > 1 and t[1:].split() else ""
-            if d in ("if", "ifdef", "ifndef"):
-                stack.append(False)
-            elif d in ("elif", "else") and stack:
-                stack[-1] = True
-            elif d == "endif" and stack:
-                stack.pop()
-            out.append(" " * len(line))
-        elif any(stack):
-            out.append(" " * len(line))
-        else:
-            i = line.find("//")
-            out.append(line if i < 0 else line[:i] + " " * (len(line) - i))
-    return "\n".join(out)
-
-
-def functions(src):
-    """[(name, start, params (a, b), body (a, b) or None for a prototype)] of the __device__ / __global__ functions
-    (positions in src; found in _mask(src): the #if branches only)."""
-    src = _mask(src)
-    out, pos = [], 0
-    while True:
-        mt = _FN.search(src, pos)
-        if not mt:
-            return out
-        p0 = mt.end() - 1
-        p1 = _close(src, p0, "(", ")")
-        k = p1
-        while k < len(src) and src[k] not in "{;=":
-            k += 1
-        if k >= len(src) or src[k] == "=":
-            pos = p1
-            continue
-        if src[k] == ";":
-            out.append((mt.group(1), mt.start(), (p0 + 1, p1 - 1), None))
-            pos = k + 1
-            continue
-        b1 = _close(src, k, "{", "}")
-        out.append((mt.group(1), mt.start(), (p0 + 1, p1 - 1), (k + 1, b1 - 1)))
-        pos = b1
-
-
-def _calls(body, names):
-    return any(re.search(r"\b" + re.escape(n) + r"\s*\(", body) for n in names)
-
-
-def _has_state(params):
-    return re.search(r"&\s*s\s*(,|$)", params.strip()) is not None
-
-
-def _aliases(src, names):
-    out = set()
-    for a, f in re.findall(r"^#define (\w+) (\w+)\b", src, flags=re.M):
-        if f in names:
-            out.add(a)
-    return out
 
 
 def engine(src, m, params):
@@ -175,6 +103,7 @@ def engine(src, m, params):
     if not n0:
         raise RuntimeError("object_size: no size read in the engine text")
     src = _GSIZE.sub(r"GSZ(\1)", src)
+    src = _GWORD.sub(lambda mt: f"GSZ({mt.group(1)})[{mt.group(2) or 0}]", src)
     src = _GINDEX.sub(r"GIX(\1)", src)
     code = re.sub(r"//[^\n]*", "", src)
     rest = [x for x in re.findall(r"c_gsize[^\n]*", code) if not x.startswith("c_gsize[")]
@@ -182,52 +111,57 @@ def engine(src, m, params):
     decl = [x for x in reads if re.fullmatch(r"c_gsize\[(\d+|NGEOMC \* 3)\]", x)]
     if rest or len(reads) != len(decl):
         raise RuntimeError(f"object_size: c_gsize reads left: {rest + [x for x in reads if x not in decl]}")
-    hand = "  float gx[NGEOMC][3], gq[NGEOMC][4];  // k_pre_a's geom poses, for k_ccd\n"
-    if hand in src:
-        if src.count(hand) != 1:
-            raise RuntimeError("object_size: struct Hand's geom poses found more than once")
-        src = src.replace(hand, hand + "  float osz[3];  // the object's size (object_size)\n")
-    fns = functions(src)
-    takes, local = set(), set()
-    while True:
-        names = takes | _aliases(src, takes)
-        changed = False
-        for name, start, (pa, pb), body in fns:
-            if body is None or name in takes or name in local:
-                continue
-            b = src[body[0]:body[1]]
-            if "GSZ(" in b or "GIX(" in b or _calls(b, names):
-                if "__global__" in src[start:pa]:
-                    raise RuntimeError(f"object_size: kernel {name} needs the object's size")
-                if _has_state(src[pa:pb]):
-                    local.add(name)
-                else:
-                    takes.add(name)
-                    changed = True
-        if not changed:
-            break
-    names = takes | _aliases(src, takes)
-    edits = []
-    for name, start, (pa, pb), body in fns:
-        if name in takes:
-            edits.append((pa, 0, _OSZ_ARG))
-        if body is not None and name in local:
-            edits.append((body[0], 0, "\n  const float* osz = s.pw + PW_OSIZE;  // (object_size)"))
-    call = re.compile(r"\b(" + "|".join(sorted(map(re.escape, names), key=len, reverse=True)) + r")(\s*\()")
-    heads = {pa for name, _, (pa, _b), _ in fns if name in takes}
-    for mt in call.finditer(src):
-        if mt.end() in heads:
-            continue
-        edits.append((mt.end(), 0, "osz, "))
-    for pos, n, ins in sorted(edits, key=lambda e: e[0], reverse=True):
-        src = src[:pos] + ins + src[pos + n:]
-    return defines(m, params) + src
+    from nablaengine.features import hooks
+    if hooks.count(src, "Hand.defer"):
+        src = hooks.put_members(src, ("Hand.defer",), "  float osz[3];  // the object's size (object_size)\n",
+                                "object_size.osz")
+    from nablaengine.features import threading
+    return defines(m, params) + grad(threading.need(src, "osz"))
+
+
+_PP_DECL = "float pp[8] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};"
+_PP_NEW = "float pp[11] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};"
+_VJP_CALL = re.compile(r"\n( +)adj_pair_geom\((?:osz, )?pair, slot, s\.gx, s\.gq, &d2, p2, fr2, &nu2, cot, gb[^\n]*;\n")
+_VJP_TERM = """{i}if (g2 == OSZ_G && c_gtype[g1] == 0) {{  // (object_size) plane-box corner: the size's P term
+{i}  for (int k = 0; k < 3; k++) {{
+{i}    const float ek[3] = {{k == 0 ? 1.f : 0.f, k == 1 ? 1.f : 0.f, k == 2 ? 1.f : 0.f}};
+{i}    float ak[3];
+{i}    qrot(s.gq[g2], ek, ak);
+{i}    pp[PP_OSZ + k] += ((slot >> k) & 1 ? 1.f : -1.f) * dot3(ak, gb + 6);
+{i}  }}
+{i}}}
+"""
+_SUM_AT = "    const unsigned skip = __ballot_sync(0xffffffffu, on && !use), mis = __ballot_sync(0xffffffffu, bad);\n"
+_SUM = """    for (int q = 0; q < 3; q++) {  // (object_size) the batch's size terms, a fixed order; the gradient is -P
+      const float v = -warp_sum(pp[PP_OSZ + q]);
+      if (lane == 0) s.gpw[PW_OSIZE + q] += v;
+    }
+"""
+
+
+def grad(src):
+    """The engine text (engine()'s, with osz) with the size's cotangent of the object's plane-box contacts: added in
+    adj_contact_one after the primitive's VJP, summed into g_params' object_size columns per substep (module
+    docstring). A text without the contact adjoint (no adj_contact_one) is returned as it is."""
+    if "adj_contact_one(" not in src:
+        return src
+    n = src.count(_PP_DECL)
+    calls = _VJP_CALL.findall(src)
+    if n != 1 or len(calls) != 1 or src.count(_SUM_AT) != 1:
+        raise RuntimeError(f"object_size (gradient): anchors pp {n}, VJP call {len(calls)}, sums {src.count(_SUM_AT)} "
+                           "(1 each expected)")
+    src = src.replace(_PP_DECL, _PP_NEW)
+    mt = _VJP_CALL.search(src)
+    src = src[:mt.end()] + _VJP_TERM.format(i=mt.group(1)) + src[mt.end():]
+    src = src.replace(_SUM_AT, _SUM + _SUM_AT)
+    return "#define PP_OSZ 8  // adj_contacts' pp: the object's size terms (forest_engine.object_size)\n" + src
 
 
 def host(src, engine_src):
     """The host kernels' text (k_pre_a, k_ccd) with the object's size: k_pre_a hands the world's size to k_ccd through
     Hand, k_ccd passes it to the functions that take it (those of engine_src, engine()'s text)."""
-    takes = {name for name, _, (pa, pb), _ in functions(engine_src) if engine_src.startswith(_OSZ_ARG, pa)}
+    takes = {name for name, _, (pa, pb), _ in functions(engine_src)
+             if engine_src.startswith(_OSZ_ARG, pa) or engine_src.startswith("const float* opl, " + _OSZ_ARG, pa)}
     if not takes:
         raise RuntimeError("object_size: no function takes the object's size in the engine text")
     names = takes | _aliases(engine_src, takes) | _aliases(src, takes)
@@ -235,19 +169,23 @@ def host(src, engine_src):
     copy_ = ("  for (int i = lane; i < NGEOMC; i += 32) {\n    for (int t = 0; t < 3; t++) g.gx[i][t] = s.gx[i][t];\n"
              "    for (int t = 0; t < 4; t++) g.gq[i][t] = s.gq[i][t];\n  }\n")
     if "k_ccd" in src:
+        from nablaengine.features import hooks
         if src.count(old) != 1 or src.count(copy_) != 1:
             raise RuntimeError("object_size: k_ccd / k_pre_a anchors not found once")
         src = src.replace(old, old.replace("  Hand& g = work[w];\n", "  Hand& g = work[w];\n  const float* osz = g.osz;"
                                            "  // (object_size: k_pre_a's)\n"))
-        src = src.replace(copy_, copy_ + "  if (lane < 3) g.osz[lane] = s.pw[PW_OSIZE + lane];  // (object_size)\n")
+        src = hooks.put(src, "ccd.to_hand", "  if (lane < 3) g.osz[lane] = s.pw[PW_OSIZE + lane];  // (object_size)\n",
+                        hooks.rank("ccd.to_hand", "object_size.osz"), 1, "object_size")
     for name, start, (pa, pb), body in reversed(functions(src)):
         if body is None:
             continue
         b = src[body[0]:body[1]]
-        if "GSZ(" in b or "c_gsize" in b:
+        if name == "k_ccd":
+            b = _GSIZE.sub(r"GSZ(\1)", b)
+        if ("GSZ(" in b and name != "k_ccd") or "c_gsize" in b:
             raise RuntimeError(f"object_size: host function {name} reads a geom size")
         nb = re.sub(r"\b(" + "|".join(map(re.escape, names)) + r")(\s*\()", r"\1\2osz, ", b)
-        if nb != b:
+        if nb != src[body[0]:body[1]]:
             if name != "k_ccd":
                 raise RuntimeError(f"object_size: host function {name} calls the narrowphase")
             src = src[:body[0]] + nb + src[body[1]:]

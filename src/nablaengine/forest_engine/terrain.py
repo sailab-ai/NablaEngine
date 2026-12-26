@@ -1,5 +1,5 @@
 """Terrain builds on the forest engine (nablaengine.terrain; the tree engine's g1_engine.step.TERRAIN_DEVICE text)."""
-import re
+import os
 
 import mujoco
 import numpy as np
@@ -36,6 +36,29 @@ def check(m, terrain):
             raise ValueError(f"terrain geom {m.geom(g).name}: spheres, capsules and boxes collide with the terrain")
     if has_box_geoms(m, terrain) and cfg.mode == "native":
         raise ValueError("box robot geoms against the terrain: the analytic heightfield mode only")
+    _warn_trees_off_terrain(m, cfg, tg)
+
+
+def _warn_trees_off_terrain(m, cfg, tg):
+    if cfg.floor:
+        return
+    on = {int(m.body_rootid[m.geom_bodyid[g]]) for g, _, _ in tg}
+    plane = int(mujoco.mjtGeom.mjGEOM_PLANE)
+    floor = {}
+    for p in range(m.npair):
+        g1, g2 = int(m.pair_geom1[p]), int(m.pair_geom2[p])
+        if plane not in (int(m.geom_type[g1]), int(m.geom_type[g2])):
+            continue
+        g = g2 if int(m.geom_type[g1]) == plane else g1
+        if int(m.geom_bodyid[g]) != 0:
+            floor.setdefault(int(m.body_rootid[m.geom_bodyid[g]]), []).append(m.geom(g).name or str(g))
+    for root, names in floor.items():
+        if root not in on:
+            import warnings
+            warnings.warn(f"terrain build: the tree of body {m.body(root).name or root} has floor pairs ({names[0]}"
+                          f"{', ...' if len(names) > 1 else ''}) but no geom in TerrainConfig.geoms: its floor pairs "
+                          "are dropped (TerrainConfig.floor=False) and the terrain does not hold it up; add its geoms "
+                          "to TerrainConfig.geoms", RuntimeWarning, stacklevel=3)
 
 
 def has_box_geoms(m, terrain):
@@ -207,14 +230,112 @@ __device__ void terrain_sort_contacts(S& s, int ncon, int lane) {
 """
 
 
-def device_text(src):
+SLOT_PACK_VAR = "DK_TERRAIN_SLOT_PACK"
+
+SLOT_LOOP = """#if TERRAIN_NOBJ > 0
+  for (int t = lane; t < NTG * TERRAIN_NOBJ; t += 32)  // the world's objects (one geom-object pair per lane)
+    terrain_box(s, NPAIR + t / TERRAIN_NOBJ, PG2(NPAIR + t / TERRAIN_NOBJ), OBJ_E0 + t % TERRAIN_NOBJ);
+#endif
+"""
+SLOT_PACK_HEAD = "template <class S>\n__device__ void collide_terrain(S& s, int lane) {\n"
+SLOT_PACK_DEVICE = r"""#ifndef TERRAIN_SLOT_PACK
+#define TERRAIN_SLOT_PACK 1  // ($DK_TERRAIN_SLOT_PACK) the object slots' packed broad phase
+#endif
+// ($DK_TERRAIN_SLOT_PACK, forest_engine.terrain) the object slots' broad phase packed: terrain_box's sphere-box test
+// alone (the same arithmetic: a pair it rejects, terrain_box rejects)
+template <class S>
+__device__ __forceinline__ bool slot_near(S& s, int g, int e) {
+  const float* b = ter_box(e);
+  if (!(b[12] > 0.f)) return false;  // an absent object slot
+  const float* p = s.gx[g];
+  const float d[3] = {p[0] - b[0], p[1] - b[1], p[2] - b[2]};
+  const float rg = c_grbound[g];
+  float q2 = 0.f;
+#pragma unroll
+  for (int i = 0; i < 3; i++) {
+    const float l = b[3 + i] * d[0] + b[6 + i] * d[1] + b[9 + i] * d[2];  // (R' d)_i
+    const float o = fmaxf(fabsf(l) - b[12 + i], 0.f);
+    q2 += o * o;
+  }
+  return !(q2 > rg * rg * 1.0002f + 1e-6f);
+}
+// the lane of the set bit of rank r in bal (0 <= r < popc(bal)): the largest x with popc(bal below x) <= r
+__device__ __forceinline__ int slot_rank_lane(unsigned bal, int r) {
+  int lo = 0;
+#pragma unroll
+  for (int st = 16; st; st >>= 1)
+    if (lo + st <= 31 && __popc(bal & ((1u << (lo + st)) - 1u)) <= r) lo += st;
+  return lo;
+}
+"""
+SLOT_PACK_LOOP = """#if TERRAIN_NOBJ > 0
+#if TERRAIN_SORT && TERRAIN_SLOT_PACK
+  {  // ($DK_TERRAIN_SLOT_PACK, forest_engine.terrain) every lane tests a geom-slot pair (slot_near); the pairs that pass
+     // go, in pair order, into a queue of 32 (one entry per lane, in registers), and the narrow phase (terrain_box) runs
+     // on full warps: the few pairs that pass no longer each take a round of the warp. The contacts are those of
+     // the plain loop; their order of arrival differs, which terrain_sort_contacts removes. A table that overflows
+     // (ncon > MAXCON, the unsupported bit 4 as before) keeps the first arrivals, which may be other slot contacts
+     // than the plain loop keeps
+    bool any = false;
+    for (int k = lane; k < TERRAIN_NOBJ; k += 32) any |= ter_box(OBJ_E0 + k)[12] > 0.f;
+    __syncwarp();
+    if (__any_sync(0xffffffffu, any)) {  // (warp-uniform) a slot present
+      unsigned qv = 0u;  // the lane's queue entry (a pair index t)
+      int nq = 0;  // (warp-uniform) entries in the queue
+      for (int t0 = 0; t0 < NTG * TERRAIN_NOBJ; t0 += 32) {
+        const int t = t0 + lane;
+        const bool keep = t < NTG * TERRAIN_NOBJ && slot_near(s, PG2(NPAIR + t / TERRAIN_NOBJ), OBJ_E0 + t % TERRAIN_NOBJ);
+        const unsigned bal = __ballot_sync(0xffffffffu, keep);
+        const int nb = __popc(bal);
+        if (nb == 0) continue;
+        const int r = lane - nq;  // lanes nq .. take the ranks 0 ..
+        const int v = __shfl_sync(0xffffffffu, t, slot_rank_lane(bal, min(max(r, 0), nb - 1)));
+        if (r >= 0 && r < nb) qv = (unsigned)v;
+        if (nq + nb < 32) {
+          nq += nb;
+          continue;
+        }
+        terrain_box(s, NPAIR + qv / TERRAIN_NOBJ, PG2(NPAIR + qv / TERRAIN_NOBJ), OBJ_E0 + qv % TERRAIN_NOBJ);
+        const int left = nq + nb - 32;  // the ranks 32 - nq .. nb - 1 start the next queue
+        const int v2 = __shfl_sync(0xffffffffu, t, slot_rank_lane(bal, min(lane + 32 - nq, nb - 1)));
+        if (lane < left) qv = (unsigned)v2;
+        nq = left;
+      }
+      if (lane < nq)
+        terrain_box(s, NPAIR + qv / TERRAIN_NOBJ, PG2(NPAIR + qv / TERRAIN_NOBJ), OBJ_E0 + qv % TERRAIN_NOBJ);
+    }
+  }
+#else
+  for (int t = lane; t < NTG * TERRAIN_NOBJ; t += 32)  // the world's objects (one geom-object pair per lane)
+    terrain_box(s, NPAIR + t / TERRAIN_NOBJ, PG2(NPAIR + t / TERRAIN_NOBJ), OBJ_E0 + t % TERRAIN_NOBJ);
+#endif
+#endif
+"""
+
+
+def slot_pack(m, terrain):
+    """Whether the forward packs the object slots' broad phase ($DK_TERRAIN_SLOT_PACK, default 1; 0: the plain loop):
+    builds with object slots and no box robot geom on the terrain (a box geom's terrain_box queues its CCD for k_ccd,
+    TERRAIN_DEFER_BOX: those builds keep the plain loop). Bitwise to the plain loop while no world's contact table
+    overflows (the contacts are sorted, TERRAIN_SORT; a TERRAIN_SORT=0 build compiles the plain loop); an overflowing
+    world keeps the first arrivals, which can be other slot contacts (the count and the unsupported bit unchanged)."""
+    v = (os.environ.get(SLOT_PACK_VAR) or "1").strip()
+    if v not in ("0", "1"):
+        raise ValueError(f"${SLOT_PACK_VAR}={v!r}: 0 or 1")
+    return v == "1" and int(_cfg(terrain).objects) > 0 and not has_box_geoms(m, terrain)
+
+
+def device_text(src, pack=False):
     """The tree engine's TERRAIN_DEVICE with capbox_segs generated from the forest text src and the forest's
-    terrain_sort_contacts."""
+    terrain_sort_contacts; pack: the object slots' packed broad phase (slot_pack)."""
     g1 = _g1_step()
     dev = g1.TERRAIN_DEVICE
     a = dev.index("// permutation of a per-contact array: contact c (lanes c, c - 32) moves to rk[c / 32]")
     b = dev.index("// the terrain's contacts of the robot geoms (virtual pairs NPAIR .. NPAIR + NTG - 1)")
     dev = dev[:a] + SORT_DEVICE + dev[b:]
+    if pack:
+        dev = _sub1(_sub1(dev, SLOT_LOOP, SLOT_PACK_LOOP, "slot pack"), SLOT_PACK_HEAD,
+                    SLOT_PACK_DEVICE + SLOT_PACK_HEAD, "slot pack")
     return g1.capbox_segs_source(src) + "\n" + dev.lstrip("\n") + "\n"
 
 
@@ -493,6 +614,7 @@ OBJ_VEL_ADJOINT = (
      "#pragma unroll\n"
      "  for (int t = 0; t < 24; t++) cs[CS_OV + t] = og[t];  // (OBJ_VEL)\n"),
 )
+_UBAR0 = "  for (int i = lane; i < NU; i += 32) s.ubar[i] = 0.f;\n"
 OBJ_VEL_GRAD = (
     ("  float qbar[NQ], vbar[NV], ubar[NU];  // cotangents of the substep's output, then of its input; ctrl (summed)\n",
      "  float qbar[NQ], vbar[NV], ubar[NU];  // cotangents of the substep's output, then of its input; ctrl (summed)\n"
@@ -709,9 +831,9 @@ def material_engine(src, m, terrain):
     ub = "  float qbar[NQ], vbar[NV], ubar[NU];  // cotangents of the substep's output, then of its input; ctrl (summed)\n"
     src = _sub1(src, ub, ub + "  float omg[OBJ_MW * TERRAIN_NOBJ];  // (forest_engine.terrain, OBJ_MAT) the slots' material "
                 "cotangents (summed)\n", "adjoint (object material state)")
-    z = "  for (int i = lane; i < NU; i += 32) s.ubar[i] = 0.f;\n"
-    src = _sub1(src, z, z + "  for (int i = lane; i < OBJ_MW * TERRAIN_NOBJ; i += 32) s.omg[i] = 0.f;  // (OBJ_MAT)\n",
-                "adjoint (object material zero)")
+    from nablaengine.features import hooks
+    src = hooks.put(src, "adj.init", "  for (int i = lane; i < OBJ_MW * TERRAIN_NOBJ; i += 32) s.omg[i] = 0.f;  // (OBJ_MAT)\n",
+                    hooks.rank("adj.init", "terrain.omg"), 1, "terrain")
     return material_grad_out(src, terrain)
 
 
@@ -760,12 +882,13 @@ def _apply(src, hooks, what):
     return src
 
 
-def step_source(src, terrain, m=None):
+def step_source(src, terrain, m=None, defer=False):
     """The forest's STEP_DEVICE + STEP_KERNEL (src) with the terrain's device code and hooks (m: the model, for box
-    robot geoms' CCD text, box_ccd_device)."""
-    dev = device_text(src)
+    robot geoms' CCD text, box_ccd_device; defer: defer_box_geoms, the box robot geoms' CCD in the split forward's
+    k_ccd)."""
+    dev = device_text(src, pack=m is not None and slot_pack(m, terrain))
     if m is not None and has_box_geoms(m, terrain):
-        dev = box_ccd_device(m) + dev
+        dev = box_ccd_device(m, defer) + dev
     if _cfg(terrain).object_velocity:
         dev = dev + OBJ_VEL_SLOT
     src = _apply(src, [(a, dev + a if b is None else b) for a, b in STEP_HOOKS], "forward")
@@ -773,9 +896,11 @@ def step_source(src, terrain, m=None):
         src = _apply(src, OBJ_VEL_FORWARD, "forward (object velocity)")
     if _cfg(terrain).mode == "native":
         src = _apply(src, STEP_NATIVE_HOOKS, "forward (native)")
-    if m is not None and step.has_defer(m):
+    if m is not None and (step.has_defer(m) or defer):
         src = _apply(src, DEFER_ENGINE_HOOKS, "forward (Hand)")
-    if m is not None and sorted_build(m):
+    if defer:
+        src = _apply(src, DEFER_BOX_SIMP, "forward (SimP)")
+    if m is not None and (sorted_build(m) or defer):
         src = _apply(src, SORT_ELEM_HOOKS, "forward (sort_contacts)")
         if _cfg(terrain).mode == "native":
             src = _apply(src, SORT_AUX_HOOKS, "forward (sort_contacts, native)")
@@ -821,13 +946,13 @@ SORT_AUX_HOOKS = (
 )
 
 DEFER_ENGINE_HOOKS = (
-    ("""  float gx[NGEOMC][3], gq[NGEOMC][4];  // k_pre_a's geom poses, for k_ccd
-  unsigned char con_slot[MAXCON];
-""", """  float gx[NGEOMC][3], gq[NGEOMC][4];  // k_pre_a's geom poses, for k_ccd
-  unsigned char con_slot[MAXCON];
+    ("""  unsigned char con_slot[MAXCON];
+#endif
+""", """  unsigned char con_slot[MAXCON];
   unsigned short con_elem[MAXCON];  // (forest_engine.terrain: the contacts' terrain elements)
 #if TERRAIN_HF_NATIVE
   unsigned con_aux[MAXCON];
+#endif
 #endif
 """),
 )
@@ -876,6 +1001,8 @@ def object_hooks(src, hooks, terrain, m=None):
     model; hooks "host"): with deferred pairs (step.has_defer) also DEFER_HOST_HOOKS."""
     if m is not None and hooks == "host" and step.has_defer(m):
         src = _apply(src, DEFER_HOST_HOOKS, "host (deferred pairs)")
+    if m is not None and hooks == "host":
+        src = defer_box_host(src, m, terrain)
     if not _cfg(terrain).objects:
         return src
     vel, mat = _cfg(terrain).object_velocity, getattr(_cfg(terrain), "object_material", False)
@@ -885,7 +1012,12 @@ def object_hooks(src, hooks, terrain, m=None):
         off = (T.OBJ_WORDS + (T.OBJ_VEL_WORDS if vel else 0)) * int(_cfg(terrain).objects)
         ptr += f"  dk_omat = dk_obj + {off};  // the world's slot materials (forest_engine.terrain, OBJ_MAT)\n"
     extra = {"host": OBJ_VEL_HOST, "adjoint": OBJ_VEL_ADJ_KERNEL, "kinematics": ()}[hooks] if vel else ()
-    for a, b, n in tuple((a, b.replace(_OBJ_PTR, ptr), n) for a, b, n in OBJECT_HOOKS[hooks]) + extra:
+    for a, b, n in OBJECT_HOOKS[hooks]:
+        from nablaengine.features import hooks as _hooks
+        if b != a + _OBJ_PTR or src.count(a) != n:
+            raise RuntimeError(f"forest object hook anchor found {src.count(a)} times, expected {n}: {a[:70]!r}")
+        src = _hooks.put(src, "world.load", ptr, _hooks.rank("world.load", "terrain.objects"), n, "terrain objects")
+    for a, b, n in extra:
         if src.count(a) == 0 and a == OBJ_VEL_HOST[0][0] and src.count(_CF_KSUB) == 1:
             a, b = _CF_KSUB, b.replace(OBJ_VEL_HOST[0][0], _CF_KSUB)
         if src.count(a) != n:
@@ -961,7 +1093,10 @@ def adjoint_source(src, terrain):
     the object pointer."""
     src = _apply(src, _adj_hooks(), "adjoint")
     if _cfg(terrain).object_velocity:
-        src = _apply(src, OBJ_VEL_ADJOINT + OBJ_VEL_GRAD, "adjoint (object velocity)")
+        from nablaengine.features import hooks
+        (a, b), = [x for x in OBJ_VEL_GRAD if x[0] == _UBAR0]
+        src = _apply(src, OBJ_VEL_ADJOINT + tuple(x for x in OBJ_VEL_GRAD if x[0] != _UBAR0), "adjoint (object velocity)")
+        src = hooks.put(src, "adj.init", b[len(a):], hooks.rank("adj.init", "terrain.ovbar"), 1, "terrain")
     if _cfg(terrain).mode == "native":
         src = _apply(src, ADJ_NATIVE_HOOKS, "adjoint (native)")
     return object_hooks(src, "adjoint", terrain)
@@ -1023,7 +1158,7 @@ def coop_hooks(src):
     return src
 
 
-def box_ccd_device(m):
+def box_ccd_device(m, defer=False):
     """The forward's text for box robot geoms against terrain boxes (the tree engine's, model_hooks.box_box_hook):
     nablaengine.ccd's native box-box CCD (ccd_box_box; its CSink struct is the forest's, step.py) with its #defines
     (ccd.header) and boxes_separated (the separating-axis prefilter)."""
@@ -1038,10 +1173,12 @@ def box_ccd_device(m):
     assert "__device__ bool boxes_separated(" in sep
     return ("// box robot geoms against the terrain (forest_engine.terrain.box_ccd_device: nablaengine.ccd's box-box CCD, in\n"
             "// namespace tccd: its vector helpers are named as the forest's own)\n"
-            + ccd.header(m) + "namespace tccd {\n" + dev + "}  // namespace tccd\nusing tccd::ccd_box_box;\n" + sep)
+            + ccd.header(m) + "namespace tccd {\n" + dev + (ccd_all_source()[0] if defer else "")
+            + "}  // namespace tccd\nusing tccd::ccd_box_box;\n"
+            + ("using tccd::ccd_box_box_all;\nusing tccd::twit_put;\nusing tccd::CcdWit;\n" if defer else "") + sep)
 
 
-def box_geom_hooks(src, m, terrain):
+def box_geom_hooks(src, m, terrain, defer=False):
     """Box robot geoms against the terrain (the tree engine's g1_engine.model_hooks.TERRAIN_BOX_GEOMS on the full text:
     against a terrain box or object slot MuJoCo Warp's native CCD, ccd_box_box, and its VJP ccd_box_box_vjp; against a
     heightfield the box's 8 corners as sample points), with ccd.ADJ_DEVICE before adj_contact_geom. Unchanged unless a
@@ -1051,9 +1188,353 @@ def box_geom_hooks(src, m, terrain):
     from nablaengine import ccd
     from nablaengine.g1_engine import model_hooks as g1_hooks
     head = "__device__ __noinline__ int adj_contact_geom("
-    adj = "namespace tccd {\n" + ccd.ADJ_DEVICE + "}  // namespace tccd\nusing tccd::ccd_box_box_vjp;\n"
+    adj = ("namespace tccd {\n" + ccd.ADJ_DEVICE + (ccd_all_source()[1] if defer else "")
+           + "}  // namespace tccd\nusing tccd::ccd_box_box_vjp;\n" + ("using tccd::ccd_wit_vjp;\n" if defer else ""))
     for a, b, n in ((head, adj + head, 1),) + g1_hooks.TERRAIN_BOX_GEOMS:
         if src.count(a) != n:
             raise RuntimeError(f"forest terrain box hook anchor found {src.count(a)} times, expected {n}: {a[:70]!r}")
         src = src.replace(a, b)
-    return src
+    tb = "template <class S>\n__device__ void terrain_box(S& s, int pair, int g, int e) {"
+    src = _sub1(src, tb, DEFER_BOX_DEVICE + tb, "box geoms (cv_defer_ter)")
+    return _apply(src, DEFER_BOX_FORWARD, "box geoms (TERRAIN_DEFER_BOX)")
+
+
+DEFER_BOX_VAR = "DK_TERRAIN_DEFER_BOX"
+
+
+def defer_box_geoms(m, terrain, bam=None):
+    """Whether the split forward computes the box robot geoms' CCD against terrain boxes and object slots in k_ccd
+    (one thread per box-box pair across the worlds, after k_pre_a's kinematics and collision; host.py) instead of on
+    one lane of the world's warp in k_pre. $DK_TERRAIN_DEFER_BOX (default 1; 0: the CCD inline, as before): applies to
+    analytic-mode builds with a box robot geom in TerrainConfig.geoms, without object / terrain materials (whose
+    friction k_ccd does not have) and without BAM (whose hooks have no k_pre_a). The forward's outputs are bitwise the
+    same either way (the same CCD on the same poses; the contacts sorted by (pair, element, slot)); the fused forward
+    ($DK_FOREST_FUSED=1) and the latency mode keep the CCD inline."""
+    v = (os.environ.get(DEFER_BOX_VAR) or "1").strip()
+    if v not in ("0", "1"):
+        raise ValueError(f"${DEFER_BOX_VAR}={v!r}: 0 or 1")
+    cfg = _cfg(terrain)
+    return (v == "1" and has_box_geoms(m, terrain) and cfg.mode == "analytic" and bam is None
+            and not getattr(cfg, "object_material", False) and not getattr(cfg, "terrain_material", False))
+
+
+def defer_header(text, m, terrain, defer):
+    """header()'s text with TERRAIN_DEFER_BOX (defer_box_geoms) and, when it is 1, HAS_DEFER 1 (the split forward's
+    k_pre_a / k_ccd / k_pre); a build without box robot geoms on the terrain: unchanged."""
+    if not has_box_geoms(m, terrain):
+        return text
+    if not defer:
+        return "#define TERRAIN_DEFER_BOX 0  // box robot geoms' terrain CCD in k_pre (terrain.defer_box_geoms)\n" + text
+    text = ("#ifndef TERRAIN_DEFER_BOX  // (sm_90: -DTERRAIN_DEFER_BOX=0 until verified there, nablaengine.cuda)\n"
+            "#define TERRAIN_DEFER_BOX 1  // box robot geoms' terrain CCD in k_ccd (terrain.defer_box_geoms)\n#endif\n" + text)
+    if not step.has_defer(m):
+        text = _sub1(text, "#define HAS_DEFER 0  //", "#define HAS_DEFER TERRAIN_DEFER_BOX  // (forest_engine.terrain) //",
+                     "header (defer)")
+    return text
+
+
+DEFER_BOX_DEVICE = r"""// (forest_engine.terrain, TERRAIN_DEFER_BOX) queue a box robot geom's CCD against terrain box b for k_ccd; false:
+// compute it here (every state but k_pre_a's SimP)
+template <class S>
+__device__ __forceinline__ bool cv_defer_ter(S&, int, int, const float*) { return false; }
+"""
+DEFER_BOX_FORWARD = (
+    ("""    if (boxes_separated(b, b + 3, b + 12, p, R2, sz)) return;
+    CSink o;
+    ccd_box_box(b, b + 3, b + 12, p, R2, sz, o);
+""", """    if (boxes_separated(b, b + 3, b + 12, p, R2, sz)) return;
+#if TERRAIN_DEFER_BOX
+    if (cv_defer_ter(s, pair, e, b)) return;  // (the split forward: k_ccd, forest_engine.terrain)
+#endif
+    CSink o;
+    ccd_box_box(b, b + 3, b + 12, p, R2, sz, o);
+"""),
+)
+DEFER_BOX_HOST = (
+    ("""#ifndef CV_DEFER
+#define CV_DEFER 1
+#endif
+""", """#if TERRAIN_DEFER_BOX && DK_PRE2W && !defined(CV_DEFER)
+#define CV_DEFER 0  // (forest_engine.terrain: the latency mode keeps the terrain CCD inline)
+#endif
+#ifndef CV_DEFER
+#define CV_DEFER 1
+#endif
+"""),
+    ("""  s.cvq[i] = make_int2(s.world, pair);
+  return true;
+}
+""", """  s.cvq[i] = make_int2(s.world, pair);
+  return true;
+}
+#if TERRAIN_DEFER_BOX
+// (forest_engine.terrain) a box robot geom (terrain pair `pair`) against terrain box / object slot e with words b,
+// queued for k_ccd with b's words (an object slot's are the world's); false (as cv_defer): the caller computes it
+__device__ __forceinline__ bool cv_defer_ter(SimP& s, int pair, int e, const float* b) {
+  if (!s.cvq) return false;
+  const int i = atomicAdd(s.cvn, 1);
+  if (i >= s.cvcap) return false;
+  s.cvq[i] = make_int2(s.world, pair);
+  float* d = s.cvb + 16 * (size_t)i;
+  for (int k = 0; k < 15; k++) d[k] = b[k];
+  d[15] = __int_as_float(e);
+  return true;
+}
+#endif
+"""),
+    ("""                                         int* cvn, float* tape) {
+""", """                                         int* cvn, float* tape TDB_PARAM) {
+"""),
+    ("""    s.cvq = cvq; s.cvn = cvn; s.cvcap = nw * CVQ_PER_WORLD; s.world = w;
+""", """    s.cvq = cvq; s.cvn = cvn; s.cvcap = nw * CVQ_PER_WORLD; s.world = w;
+#if TERRAIN_DEFER_BOX
+    s.cvb = cvb;
+#endif
+"""),
+    ("""__global__ void k_ccd(const int2* cvq, const int* cvn, int cap, Hand* work, const float* fric) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= min(*cvn, cap)) return;
+  const int w = cvq[i].x, pair = cvq[i].y;
+  Hand& g = work[w];
+""", """__global__ void k_ccd(const int2* cvq, const int* cvn, int cap, Hand* work, const float* fric TDB_PARAM) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= min(*cvn, cap)) return;
+  const int w = cvq[i].x, pair = cvq[i].y;
+  Hand& g = work[w];
+#if TERRAIN_DEFER_BOX
+  if (pair >= NPAIR) {  // (forest_engine.terrain) a box robot geom against a terrain box / object slot: terrain_box's CCD
+    const float* b = cvb + 16 * (size_t)i;
+    const int e = __float_as_int(b[15]), gg = PG2(pair);
+    float R2[9];
+    quat2mat(g.gq[gg], R2);
+    CSink o;
+    ccd_box_box(b, b + 3, b + 12, g.gx[gg], R2, c_gsize + 3 * gg, o);
+    if (o.unsupported) atomicOr(&g.unsupported, o.unsupported);
+    if (!o.n) return;
+    const int c0 = atomicAdd(&g.ncon, o.n);
+    for (int j = 0; j < o.n; j++) {
+      const int c = c0 + j;
+      if (c >= MAXCON) { atomicOr(&g.unsupported, 4); continue; }
+      g.con_pair[c] = pair; g.con_slot[c] = (unsigned char)o.slot[j]; g.con_elem[c] = (unsigned short)e;
+      g.con_dim[c] = PDIM(pair);
+      g.con_mu[c] = PFOOT(pair) ? fric[w] : PMU(pair);
+      g.con_dist[c] = o.dist[j];
+      for (int t = 0; t < 3; t++) g.con_pos[c][t] = o.pos[j][t];
+      for (int t = 0; t < 9; t++) g.con_frame[c][t] = o.fr[j][t];
+    }
+    return;
+  }
+#endif
+"""),
+    ("""static inline size_t dk_work_bytes(int nw) {
+#if CV_DEFER
+  return (size_t)nw * sizeof(Hand) + dk_order_bytes(nw) + 16 + (size_t)nw * CVQ_PER_WORLD * sizeof(int2);  // (counter,
+  // queue)""",
+     """static inline size_t dk_work_bytes(int nw) {
+#if CV_DEFER
+  return (size_t)nw * sizeof(Hand) + dk_order_bytes(nw) + 16 + (size_t)nw * CVQ_PER_WORLD * sizeof(int2)  // (counter,
+         + (TERRAIN_DEFER_BOX ? (size_t)nw * CVQ_PER_WORLD * 16 * sizeof(float) : 0);  // queue, its box words)"""),
+    ("""  const int cvcap = nw * CVQ_PER_WORLD;
+#endif
+""", """  const int cvcap = nw * CVQ_PER_WORLD;
+#if TERRAIN_DEFER_BOX
+  float* cvb = reinterpret_cast<float*>(cvq + cvcap);  // (forest_engine.terrain: the queue's box words)
+#endif
+#endif
+"""),
+    ("""                                        cvn, tape);
+""", """                                        cvn, tape TDB_ARG);
+"""),
+    ("""      k_ccd<<<(cvcap + 63) / 64, 64, 0, st>>>(cvq, cvn, cvcap, hand, fric);
+""", """      k_ccd<<<(cvcap + 63) / 64, 64, 0, st>>>(cvq, cvn, cvcap, hand, fric TDB_ARG);
+"""),
+)
+DEFER_BOX_HOST_HEAD = """#if TERRAIN_DEFER_BOX  // (forest_engine.terrain: the queue's box words in k_pre_a and k_ccd)
+#define TDB_PARAM , float* cvb
+#define TDB_ARG , cvb
+#else
+#define TDB_PARAM
+#define TDB_ARG
+#endif
+"""
+DEFER_BOX_SIMP = (
+    ("""  int2* cvq;  // k_pre_a: the queue of convex pairs (world, pair) for k_ccd, its counter and capacity; null: none
+  int *cvn, cvcap, world;
+""", """  int2* cvq;  // k_pre_a: the queue of convex pairs (world, pair) for k_ccd, its counter and capacity; null: none
+  int *cvn, cvcap, world;
+#if TERRAIN_DEFER_BOX
+  float* cvb;  // (forest_engine.terrain) the queue's box words: 16 per entry
+#endif
+"""),
+)
+
+
+def defer_box_host(src, m, terrain):
+    """The host text of a terrain build with a box robot geom: DEFER_BOX_HOST (active under TERRAIN_DEFER_BOX) and,
+    unless the model has deferred pairs of its own (then object_hooks applies them), DEFER_HOST_HOOKS (under CV_DEFER).
+    Other builds: unchanged."""
+    if not has_box_geoms(m, terrain):
+        return src
+    if not step.has_defer(m):
+        src = _apply(src, DEFER_HOST_HOOKS, "host (deferred pairs)")
+    i = src.index("#if HAS_DEFER\n// The split forward with deferred pairs")
+    src = src[:i] + DEFER_BOX_HOST_HEAD + src[i:]
+    src = _apply(src, DEFER_BOX_HOST, "host (terrain box CCD in k_ccd)")
+    return _apply(src, TWIT_HOST_HOOKS, "host (terrain box CCD entries)")
+
+
+TWIT_N = 8
+TWIT_W = 49
+
+
+def twit_words(m, terrain, bam=None):
+    """The tape words a terrain build adds to each record (OFF_TWIT, after the record's other words): 0 unless
+    defer_box_geoms; 1 + TWIT_N * TWIT_W rounded up to the record alignment otherwise."""
+    if terrain is None or not defer_box_geoms(m, terrain, bam):
+        return 0
+    from nablaengine.forest_engine import tape
+    return -(-(1 + TWIT_N * TWIT_W) // tape.ALIGN) * tape.ALIGN
+
+
+def ccd_all_source():
+    """(forward text, adjoint text): nablaengine.ccd's ccd_box_box as ccd_box_box_all: the same contacts, with the CcdWit of every output contact
+    (wits[i] for o's contact i: the per-slot part of ccd_box_box once per contact) and twit_put / twit_get / ccd_wit_vjp
+    (ccd_box_box_vjp's VJP on a stored entry). For namespace tccd (after nablaengine.ccd's DEVICE and ADJ_DEVICE)."""
+    from nablaengine import ccd
+    d = ccd.DEVICE
+    i = d.index("__device__ __noinline__ void ccd_box_box(")
+    f = d[i:d.rindex("}\n") + 2]
+    reps = (("__device__ __noinline__ void ccd_box_box(", "__device__ __noinline__ void ccd_box_box_all("),
+            ("CSink& o, int slot = -1,\n                                         CcdWit* wit = nullptr) {",
+             "CSink& o, CcdWit* wits) {"),
+            ("  if (!wit || slot < 0 || slot >= nc) return;\n  CcdWit& W = *wit;\n",
+             "  for (int ci = 0; ci < o.n; ci++) {  // (forest_engine.terrain: every output contact's dependence)\n"
+             "  const int slot = o.slot[ci];\n  CcdWit& W = wits[ci];\n"),
+            ("    W.nsgn = cs == 3 ? 1.f : -1.f;\n    return;\n  }\n", "    W.nsgn = cs == 3 ? 1.f : -1.f;\n    continue;\n  }\n"))
+    for a, b in reps:
+        if f.count(a) != 1:
+            raise RuntimeError(f"forest terrain ccd_box_box_all: anchor found {f.count(a)} times: {a[:60]!r}")
+        f = f.replace(a, b)
+    f = f[:-2] + "  }\n}\n"
+    a = ccd.ADJ_DEVICE
+    j0 = a.index("  if (!cot) return W.kind;\n")
+    vjp = a[j0:a.rindex("}\n") + 2]
+    put, get = TWIT_DEVICE.split("__device__ __forceinline__ void twit_get(")
+    return ("// (forest_engine.terrain, TERRAIN_DEFER_BOX) nablaengine.ccd's ccd_box_box with every contact's CcdWit\n" + f
+            + put,
+            "__device__ __forceinline__ void twit_get(" + get
+            + "// ccd_box_box_vjp on a stored entry tw (twit_put): its dist, pos, fr and the VJP of its CcdWit\n"
+            "__device__ __noinline__ int ccd_wit_vjp(const float* tw, const float* cot, float* gb, float* dist, float* pos,\n"
+            "                                        float* fr) {\n"
+            "  CcdWit W;\n  twit_get(tw, W, dist, pos, fr);\n" + vjp)
+
+
+TWIT_DEVICE = r"""// an OFF_TWIT entry (forest_engine.terrain TWIT_W words): contact i of o (key: pair | slot << 16, element e) and W
+__device__ __forceinline__ void twit_put(float* d, int pair, int e, const CSink& o, int i, const CcdWit& W) {
+  d[0] = __int_as_float(pair | o.slot[i] << 16); d[1] = __int_as_float(e); d[2] = o.dist[i];
+  for (int k = 0; k < 3; k++) d[3 + k] = o.pos[i][k];
+  for (int k = 0; k < 9; k++) d[6 + k] = o.fr[i][k];
+  d[15] = __int_as_float(W.kind); d[16] = __int_as_float(W.od); d[17] = __int_as_float(W.odir);
+  for (int k = 0; k < 3; k++) d[18 + k] = __int_as_float(W.own[k]);
+  d[21] = W.nsgn;
+  const f3 v6[13] = {W.nd, W.xd, W.dir, W.c1, W.c2, W.v, W.g[0], W.g[1], W.g[2], W.a1, W.e1, W.a2, W.e2};
+  const int n6 = (W.kind == 1 || W.kind == 2) ? 9 : 5;
+  for (int k = 0; k < n6; k++) { d[22 + 3 * k] = v6[k].x; d[23 + 3 * k] = v6[k].y; d[24 + 3 * k] = v6[k].z; }
+  if (W.kind == 3 || W.kind == 4)
+    for (int k = 0; k < 4; k++) { d[37 + 3 * k] = v6[9 + k].x; d[38 + 3 * k] = v6[9 + k].y; d[39 + 3 * k] = v6[9 + k].z; }
+}
+__device__ __forceinline__ void twit_get(const float* d, CcdWit& W, float* dist, float* pos, float* fr) {
+  *dist = d[2];
+  for (int k = 0; k < 3; k++) pos[k] = d[3 + k];
+  for (int k = 0; k < 9; k++) fr[k] = d[6 + k];
+  W.kind = __float_as_int(d[15]); W.od = __float_as_int(d[16]); W.odir = __float_as_int(d[17]);
+  for (int k = 0; k < 3; k++) W.own[k] = __float_as_int(d[18 + k]);
+  W.nsgn = d[21];
+  f3* v6[13] = {&W.nd, &W.xd, &W.dir, &W.c1, &W.c2, &W.v, &W.g[0], &W.g[1], &W.g[2], &W.a1, &W.e1, &W.a2, &W.e2};
+  for (int k = 0; k < 5; k++) *v6[k] = mk3(d[22 + 3 * k], d[23 + 3 * k], d[24 + 3 * k]);
+  const bool pl = W.kind == 1 || W.kind == 2;
+  for (int k = 0; k < 4; k++) *v6[pl ? 5 + k : 9 + k] = mk3(d[37 + 3 * k], d[38 + 3 * k], d[39 + 3 * k]);
+}
+"""
+
+TWIT_ADJ_HOOKS = (
+    ("    unsigned hd = __float_as_uint(__ldcs(rec + OFF_HDR));\n    s.hdr = (int)hd;\n",
+     "    unsigned hd = __float_as_uint(__ldcs(rec + OFF_HDR));\n    s.hdr = (int)hd;\n"
+     "    dk_twit = rec + OFF_TWIT;  // (forest_engine.terrain: the record's terrain box CCD entries)\n", 1),
+    ("""  if (pair >= NPAIR)  // a terrain contact (forest_engine.terrain)
+    return adj_terrain_geom(slot, 0u, c_gtype[PG2(pair)]""", """  if (pair >= NPAIR)  // a terrain contact (forest_engine.terrain)
+    return adj_terrain_geom(slot, (unsigned)pair, c_gtype[PG2(pair)]""", 1),
+    ("""    if (!ccd_box_box_vjp(b, b + 3, b + 12, p2, R2, sz, k, cot, g12, dist, pos, fr)) return -1;
+""", """    const float* tw = twit_find(aux, k, e);  // (forest_engine.terrain: the forward's entry, else the replay)
+    if (!(tw ? ccd_wit_vjp(tw, cot, g12, dist, pos, fr)
+             : ccd_box_box_vjp(b, b + 3, b + 12, p2, R2, sz, k, cot, g12, dist, pos, fr))) return -1;
+""", 1),
+)
+TWIT_ADJ_DEVICE = r"""// (forest_engine.terrain, TERRAIN_DEFER_BOX) the record's terrain box CCD entries (k_ccd), and the one of contact
+// (pair, slot k, element e) or null
+__shared__ const float* dk_twit;
+__device__ __forceinline__ const float* twit_find(unsigned pair, int k, int e) {
+#if !TERRAIN_DEFER_BOX
+  return nullptr;  // (-DTERRAIN_DEFER_BOX=0: k_ccd writes no entries)
+#endif
+  const int n = min(__float_as_int(__ldcs(dk_twit)), TWIT_N), key = (int)pair | k << 16;
+  for (int i = 0; i < n; i++) {
+    const float* d = dk_twit + 1 + TWIT_W * i;
+    if (__float_as_int(__ldcs(d)) == key && __float_as_int(__ldcs(d + 1)) == e) return d;
+  }
+  return nullptr;
+}
+"""
+TWIT_FWD_HOOKS = (
+    ("  if (rec) {  // tape: the substep's input state\n",
+     "  if (rec) {  // tape: the substep's input state\n"
+     "    if (PHASE != 2 && lane == 0) rec[OFF_TWIT] = 0.f;  // (forest_engine.terrain: no terrain box CCD entries yet;\n"
+     "    // PHASE 2: k_pre_a cleared them, k_ccd wrote them)\n", 1),
+)
+TWIT_HOST_HOOKS = (
+    ("""  substep_pre<1>(s, ctrl + (size_t)w * NU, lane, nullptr);  // (no tape: k_pre writes it)
+""", """#if TERRAIN_DEFER_BOX
+  if (tape && lane == 0) tape[((size_t)w * nsub + k) * REC_WORDS + OFF_TWIT] = 0.f;  // (forest_engine.terrain: k_ccd's
+  // terrain box CCD entries)
+#endif
+  substep_pre<1>(s, ctrl + (size_t)w * NU, lane, nullptr);  // (no tape: k_pre writes it)
+"""),
+    ("""__global__ void k_ccd(const int2* cvq, const int* cvn, int cap, Hand* work, const float* fric TDB_PARAM) {""",
+     """__global__ void k_ccd(const int2* cvq, const int* cvn, int cap, Hand* work, const float* fric TDB_PARAM,
+                      float* tape, int k, int nsub) {"""),
+    ("""    CSink o;
+    ccd_box_box(b, b + 3, b + 12, g.gx[gg], R2, c_gsize + 3 * gg, o);
+    if (o.unsupported) atomicOr(&g.unsupported, o.unsupported);
+    if (!o.n) return;
+""", """    CSink o;
+    if (tape) {  // with the tape: every contact's dependence on the poses into the record (TWIT_N entries)
+      CcdWit wits[SINK_MAX];
+      ccd_box_box_all(b, b + 3, b + 12, g.gx[gg], R2, c_gsize + 3 * gg, o, wits);
+      float* rec = tape + ((size_t)w * nsub + k) * REC_WORDS;
+      for (int j = 0; j < o.n; j++) {
+        const int r = atomicAdd(reinterpret_cast<int*>(rec + OFF_TWIT), 1);
+        if (r < TWIT_N) twit_put(rec + OFF_TWIT + 1 + TWIT_W * r, pair, e, o, j, wits[j]);
+      }
+    } else {
+      ccd_box_box(b, b + 3, b + 12, g.gx[gg], R2, c_gsize + 3 * gg, o);
+    }
+    if (o.unsupported) atomicOr(&g.unsupported, o.unsupported);
+    if (!o.n) return;
+"""),
+    ("""      k_ccd<<<(cvcap + 63) / 64, 64, 0, st>>>(cvq, cvn, cvcap, hand, fric TDB_ARG);
+""", """      k_ccd<<<(cvcap + 63) / 64, 64, 0, st>>>(cvq, cvn, cvcap, hand, fric TDB_ARG, tape, k, nsub);
+"""),
+)
+
+
+def twit_engine(src, m, terrain):
+    """The engine text of a defer_box_geoms build: the forward's count reset, the adjoint's lookup (the record's
+    OFF_TWIT block, TWIT_N / TWIT_W and its padding: nablaengine.features' tape block twit, forest_engine.tape)."""
+    if src.count("#define OFF_TWIT ") != 1:
+        raise RuntimeError("forest terrain (TWIT): the tape's twit block (tape.header(terrain_build=...)) not found once")
+    for a, b, n in TWIT_ADJ_HOOKS + TWIT_FWD_HOOKS:
+        if src.count(a) != n:
+            raise RuntimeError(f"forest terrain (TWIT) anchor found {src.count(a)} times, expected {n}: {a[:70]!r}")
+        src = src.replace(a, b)
+    head = "__device__ __noinline__ int adj_contact_geom("
+    return _sub1(src, head, TWIT_ADJ_DEVICE + head, "TWIT (adjoint device)")

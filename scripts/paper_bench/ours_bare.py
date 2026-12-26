@@ -37,9 +37,11 @@ def main():
     try:
         sj = raw / f"ours_bare_step_{a.corpus}.json"
         sweep = ",".join(["0"] * (C.ROUNDS))
+        from nablaengine import engines
+        tape = ["--tape"] if engines.default() == "tree" else []
         cmd = [sys.executable, str(C.REPO / "scripts" / "engine_step_check.py"), "--corpus", a.corpus, "--nworld",
                str(a.nworld), "--iterations", str(a.iterations), "--substeps", "4", "--check", "64", "--reps",
-               str(reps), "--tape", "--sweep-blocks-per-sm", sweep, "--timeout", str(a.timeout), "--out", str(sj)]
+               str(reps)] + tape + ["--sweep-blocks-per-sm", sweep, "--timeout", str(a.timeout), "--out", str(sj)]
         env = dict(os.environ, DK_FIXTURES=str(C.FIXTURES))
         p = subprocess.run(cmd, cwd=str(C.REPO), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                            universal_newlines=True, timeout=a.timeout + 300)
@@ -52,8 +54,8 @@ def main():
         on = list(t7.get("ms_tape_on") or [])
         res.cell("step", dict(
             tape0=dict(ms=C.stats_ms(np.asarray(off) / 1e3), runs=len(off), launches_per_run=reps),
-            tape1=dict(ms=C.stats_ms(np.asarray(on) / 1e3), runs=len(on), launches_per_run=reps),
-            main_run_ms_tape1=r.get("ms"), blocks_per_sm=r.get("blocks_per_sm"),
+            tape1=dict(ms=C.stats_ms(np.asarray(on) / 1e3), runs=len(on), launches_per_run=reps) if on else None,
+            main_run_ms_tape1=r.get("ms") if tape else None, blocks_per_sm=r.get("blocks_per_sm"),
             blocks_per_sm_post=r.get("blocks_per_sm_post"), arch_flags=r.get("arch_flags"),
             forward_defines=r.get("forward_defines"), ours_vs_mjw_qvel=r.get("ours_vs_mjw_qvel"),
             supported_share=r.get("supported_share"), raw=C.rel(sj)))

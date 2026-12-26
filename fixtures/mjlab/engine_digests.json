@@ -4,504 +4,6 @@
   {
    "key": {
     "build": {
-     "arch": "sm_103",
-     "forward_flags": [
-      "-arch=sm_103"
-     ],
-     "nvcc": "12.9.86",
-     "options": [
-      "-DSPLIT_PRE_MINB=16",
-      "-DSPLIT_POST_MAXNREG=128"
-     ]
-    },
-    "corpus": "mf_s0",
-    "inputs_sha256": "88c57f6787989e34ae09bd1d611abf080f4b146250d040d89e17360e7a94c8a3",
-    "model_sha256": "757b0997d992073b645732a1daaeab92587f00e29691b93aa76094a3f02ef379",
-    "run": {
-     "fused": false,
-     "iterations": 50,
-     "nworld": 256,
-     "select": "truth",
-     "substeps": 4,
-     "tape": false,
-     "tolerance": 1e-08
-    },
-    "unit": "check_forward"
-   },
-   "made": {
-    "date": "2026-11-13",
-    "gpu": {
-     "compute_cap": "10.3",
-     "driver": "595.71.05",
-     "name": "NVIDIA B300 SXM6 AC"
-    },
-    "source_sha256": "b4136bb7cee9a42eda08ada148b698597a9f3038cfb405c2059dbdd23c852996"
-   },
-   "outputs": {
-    "con": {
-     "dtype": "<f4",
-     "sha256": "ae4b379ea464cb5eb0c21b9efe77695c79cb2fb27fc3a20388b0950313b13291",
-     "shape": [
-      256,
-      64,
-      8
-     ]
-    },
-    "info": {
-     "dtype": "<i4",
-     "sha256": "0fe99ba12b90d029893db6770e971cef32bbfa337797fef7221f0aa68decffa9",
-     "shape": [
-      256,
-      4
-     ]
-    },
-    "qpos": {
-     "dtype": "<f4",
-     "sha256": "ba9da1a10c00e540b2396c1ca109cff6ccbc24e8a76382d903a06d9b34713816",
-     "shape": [
-      256,
-      36
-     ]
-    },
-    "qvel": {
-     "dtype": "<f4",
-     "sha256": "710e3b286972292fcb139f97492ade5880c1f4f5dcd8c0a692b0bdcdb6332501",
-     "shape": [
-      256,
-      35
-     ]
-    },
-    "warm": {
-     "dtype": "<f4",
-     "sha256": "ae1495d4cc678d04f0f4fb536d878e08c67a93595c6b169304c5b9c612366dee",
-     "shape": [
-      256,
-      35
-     ]
-    }
-   }
-  },
-  {
-   "key": {
-    "build": {
-     "arch": "sm_103",
-     "forward_flags": [
-      "-arch=sm_103"
-     ],
-     "nvcc": "12.9.86",
-     "options": [
-      "-DSPLIT_PRE_MINB=16",
-      "-DSPLIT_POST_MAXNREG=128"
-     ]
-    },
-    "corpus": "mf_s0",
-    "inputs_sha256": "b2dbcd8858ec807cb2e4dfc9641c625bbfaeed44c688c2440185f2e9ee0a0253",
-    "model_sha256": "757b0997d992073b645732a1daaeab92587f00e29691b93aa76094a3f02ef379",
-    "run": {
-     "fused": false,
-     "iterations": 50,
-     "nworld": 4096,
-     "select": "first",
-     "substeps": 1,
-     "tape": false,
-     "tolerance": 1e-08
-    },
-    "unit": "check_forward"
-   },
-   "made": {
-    "date": "2026-11-13",
-    "gpu": {
-     "compute_cap": "10.3",
-     "driver": "595.71.05",
-     "name": "NVIDIA B300 SXM6 AC"
-    },
-    "source_sha256": "b4136bb7cee9a42eda08ada148b698597a9f3038cfb405c2059dbdd23c852996"
-   },
-   "outputs": {
-    "con": {
-     "dtype": "<f4",
-     "sha256": "28d838423180f5f9c94d248ee800d32d67f328670852e0b6b599660c33cd4247",
-     "shape": [
-      4096,
-      64,
-      8
-     ]
-    },
-    "info": {
-     "dtype": "<i4",
-     "sha256": "6570ca25c49fb1363fab67139466d85f84330f7ad7d84f87c515dcef31a507e4",
-     "shape": [
-      4096,
-      4
-     ]
-    },
-    "qpos": {
-     "dtype": "<f4",
-     "sha256": "16af768b3cf307a69683bb0439b74e3c53243ad28d32144ce27947642984676a",
-     "shape": [
-      4096,
-      36
-     ]
-    },
-    "qvel": {
-     "dtype": "<f4",
-     "sha256": "725cf2e73c669785c4b83cb42a9e8ca0e089d20ce360754a4979a9cb4f05818d",
-     "shape": [
-      4096,
-      35
-     ]
-    },
-    "warm": {
-     "dtype": "<f4",
-     "sha256": "14fd9abb45bb51165cf824f8cf28c73a5c386f3f772a925990e25a30d4f46e3c",
-     "shape": [
-      4096,
-      35
-     ]
-    }
-   }
-  },
-  {
-   "key": {
-    "build": {
-     "arch": "sm_103",
-     "forward_flags": [
-      "-arch=sm_103"
-     ],
-     "nvcc": "12.9.86",
-     "options": [
-      "-DSPLIT_PRE_MINB=16",
-      "-DSPLIT_POST_MAXNREG=128"
-     ]
-    },
-    "corpus": "mf_s0",
-    "inputs_sha256": "b2dbcd8858ec807cb2e4dfc9641c625bbfaeed44c688c2440185f2e9ee0a0253",
-    "model_sha256": "757b0997d992073b645732a1daaeab92587f00e29691b93aa76094a3f02ef379",
-    "run": {
-     "fused": false,
-     "iterations": 50,
-     "nworld": 4096,
-     "select": "first",
-     "substeps": 4,
-     "tape": true,
-     "tolerance": 1e-08
-    },
-    "unit": "check_forward"
-   },
-   "made": {
-    "date": "2026-11-13",
-    "gpu": {
-     "compute_cap": "10.3",
-     "driver": "595.71.05",
-     "name": "NVIDIA B300 SXM6 AC"
-    },
-    "source_sha256": "b4136bb7cee9a42eda08ada148b698597a9f3038cfb405c2059dbdd23c852996"
-   },
-   "outputs": {
-    "con": {
-     "dtype": "<f4",
-     "sha256": "c68a5618c1ddc317da8e2f323e180fa384ab4fe21d698cd4a75e2c2aa68d537b",
-     "shape": [
-      4096,
-      64,
-      8
-     ]
-    },
-    "info": {
-     "dtype": "<i4",
-     "sha256": "347e75ebe36a259ff799532bb1410d05f07a4abe7c3e4be5ac7bb955b7a386ac",
-     "shape": [
-      4096,
-      4
-     ]
-    },
-    "qpos": {
-     "dtype": "<f4",
-     "sha256": "df57d0ca1a8f6976ad5b0e0c04e3de8e5201545837103c68440b4f46669ea7a3",
-     "shape": [
-      4096,
-      36
-     ]
-    },
-    "qvel": {
-     "dtype": "<f4",
-     "sha256": "223ac925016efad6364326f48f390155feb5abeafe4b23734a556c6f3093d26c",
-     "shape": [
-      4096,
-      35
-     ]
-    },
-    "tape": {
-     "dtype": "<f4",
-     "sha256": "fc42be254208ad04e8ae4000b2bf18da8532cb0c19dcad3b458a8d98c8e83153",
-     "shape": [
-      4096,
-      4,
-      1472
-     ]
-    },
-    "warm": {
-     "dtype": "<f4",
-     "sha256": "7bb7b432add2f307e99b6fddb5c124a1da147a681995e8eb7995bc73cf3cf588",
-     "shape": [
-      4096,
-      35
-     ]
-    }
-   }
-  },
-  {
-   "key": {
-    "build": {
-     "arch": "sm_103",
-     "forward_flags": [
-      "-arch=sm_103"
-     ],
-     "nvcc": "12.9.86",
-     "options": [
-      "-DSPLIT_PRE_MINB=16",
-      "-DSPLIT_POST_MAXNREG=128"
-     ]
-    },
-    "corpus": "mf_s1",
-    "inputs_sha256": "a67672f096e21a39d0699c2ce66fd79f46489b9c4057a34fb191fc4488f6c604",
-    "model_sha256": "757b0997d992073b645732a1daaeab92587f00e29691b93aa76094a3f02ef379",
-    "run": {
-     "fused": false,
-     "iterations": 50,
-     "nworld": 256,
-     "select": "truth",
-     "substeps": 4,
-     "tape": false,
-     "tolerance": 1e-08
-    },
-    "unit": "check_forward"
-   },
-   "made": {
-    "date": "2026-11-13",
-    "gpu": {
-     "compute_cap": "10.3",
-     "driver": "595.71.05",
-     "name": "NVIDIA B300 SXM6 AC"
-    },
-    "source_sha256": "b4136bb7cee9a42eda08ada148b698597a9f3038cfb405c2059dbdd23c852996"
-   },
-   "outputs": {
-    "con": {
-     "dtype": "<f4",
-     "sha256": "59ef1f6b972546c6139e5f79fcfcb36d45894b640acf900675f3afef6ba7f99e",
-     "shape": [
-      256,
-      64,
-      8
-     ]
-    },
-    "info": {
-     "dtype": "<i4",
-     "sha256": "d8c231a6e1c1acfa2135cbc833a8146d5a3c35932b9371ee7a1c1ce82756d305",
-     "shape": [
-      256,
-      4
-     ]
-    },
-    "qpos": {
-     "dtype": "<f4",
-     "sha256": "3b3c1a6b23f14b2a73e41320b609e8c37ebec0d592d2ff6e50d1499bd086f876",
-     "shape": [
-      256,
-      36
-     ]
-    },
-    "qvel": {
-     "dtype": "<f4",
-     "sha256": "506ffe1f4b91a5ca3e1350e44c186ae73443ad687b0f17a31f1d5630ee54ea68",
-     "shape": [
-      256,
-      35
-     ]
-    },
-    "warm": {
-     "dtype": "<f4",
-     "sha256": "039d4ac050167eb3a13816bcbdceb03331831c5df208bd5327fff9c194bebcab",
-     "shape": [
-      256,
-      35
-     ]
-    }
-   }
-  },
-  {
-   "key": {
-    "build": {
-     "arch": "sm_103",
-     "forward_flags": [
-      "-arch=sm_103"
-     ],
-     "nvcc": "12.9.86",
-     "options": [
-      "-DSPLIT_PRE_MINB=16",
-      "-DSPLIT_POST_MAXNREG=128"
-     ]
-    },
-    "corpus": "mf_s1",
-    "inputs_sha256": "f5956e18dfcfee6088c9e3c6c32b27f74076bb103c50cebc9f1600372ed452cd",
-    "model_sha256": "757b0997d992073b645732a1daaeab92587f00e29691b93aa76094a3f02ef379",
-    "run": {
-     "fused": false,
-     "iterations": 50,
-     "nworld": 4096,
-     "select": "first",
-     "substeps": 1,
-     "tape": false,
-     "tolerance": 1e-08
-    },
-    "unit": "check_forward"
-   },
-   "made": {
-    "date": "2026-11-13",
-    "gpu": {
-     "compute_cap": "10.3",
-     "driver": "595.71.05",
-     "name": "NVIDIA B300 SXM6 AC"
-    },
-    "source_sha256": "b4136bb7cee9a42eda08ada148b698597a9f3038cfb405c2059dbdd23c852996"
-   },
-   "outputs": {
-    "con": {
-     "dtype": "<f4",
-     "sha256": "a98622013f043918aa5e1bb219dd43383245a66d3d6526b69990794ce20272cc",
-     "shape": [
-      4096,
-      64,
-      8
-     ]
-    },
-    "info": {
-     "dtype": "<i4",
-     "sha256": "48a15404b89bed3dd4363c9c5d7ee46adba99f8b02561444dab5a415ca9057d4",
-     "shape": [
-      4096,
-      4
-     ]
-    },
-    "qpos": {
-     "dtype": "<f4",
-     "sha256": "8310a555e1497d222d73ad348862c86190127e3b73c549baed60ece7d9626c24",
-     "shape": [
-      4096,
-      36
-     ]
-    },
-    "qvel": {
-     "dtype": "<f4",
-     "sha256": "ecd1bebbc6d023c6435544b09a283d15c0018078484d03282c24ad2798cdfba8",
-     "shape": [
-      4096,
-      35
-     ]
-    },
-    "warm": {
-     "dtype": "<f4",
-     "sha256": "e5fc13dbc7707e33ae2bd85616ca3250e6381ada6eeb931cc6699860a4754afa",
-     "shape": [
-      4096,
-      35
-     ]
-    }
-   }
-  },
-  {
-   "key": {
-    "build": {
-     "arch": "sm_103",
-     "forward_flags": [
-      "-arch=sm_103"
-     ],
-     "nvcc": "12.9.86",
-     "options": [
-      "-DSPLIT_PRE_MINB=16",
-      "-DSPLIT_POST_MAXNREG=128"
-     ]
-    },
-    "corpus": "mf_s1",
-    "inputs_sha256": "f5956e18dfcfee6088c9e3c6c32b27f74076bb103c50cebc9f1600372ed452cd",
-    "model_sha256": "757b0997d992073b645732a1daaeab92587f00e29691b93aa76094a3f02ef379",
-    "run": {
-     "fused": false,
-     "iterations": 50,
-     "nworld": 4096,
-     "select": "first",
-     "substeps": 4,
-     "tape": true,
-     "tolerance": 1e-08
-    },
-    "unit": "check_forward"
-   },
-   "made": {
-    "date": "2026-11-13",
-    "gpu": {
-     "compute_cap": "10.3",
-     "driver": "595.71.05",
-     "name": "NVIDIA B300 SXM6 AC"
-    },
-    "source_sha256": "b4136bb7cee9a42eda08ada148b698597a9f3038cfb405c2059dbdd23c852996"
-   },
-   "outputs": {
-    "con": {
-     "dtype": "<f4",
-     "sha256": "3633d21ca60420a631cd2f980950b7b46eb9d56e928af58121510d01270c1a2f",
-     "shape": [
-      4096,
-      64,
-      8
-     ]
-    },
-    "info": {
-     "dtype": "<i4",
-     "sha256": "5334d667d55441ae3089377e2a51547f28f82f508e4ae3be9eab6ffee6623850",
-     "shape": [
-      4096,
-      4
-     ]
-    },
-    "qpos": {
-     "dtype": "<f4",
-     "sha256": "739d0adfce7bb7c345dc9086ee4d2b64ed8fcda00de1a4a124a7d49a8c35a797",
-     "shape": [
-      4096,
-      36
-     ]
-    },
-    "qvel": {
-     "dtype": "<f4",
-     "sha256": "3ff4ff1331d7a0ab10cbecde6809d5a59b6e818c5ba2037bfec69718d2780078",
-     "shape": [
-      4096,
-      35
-     ]
-    },
-    "tape": {
-     "dtype": "<f4",
-     "sha256": "6eec1e86e797a6b44fc9006bb82fcd35cf4114963461217e815746b023f2cee8",
-     "shape": [
-      4096,
-      4,
-      1472
-     ]
-    },
-    "warm": {
-     "dtype": "<f4",
-     "sha256": "8ebbdb656cbe23c97feee8d2c10a03045e76a5ff4a458059745c290396c85749",
-     "shape": [
-      4096,
-      35
-     ]
-    }
-   }
-  },
-  {
-   "key": {
-    "build": {
      "arch": "sm_70",
      "forward_flags": [
       "-arch=sm_70"
@@ -525,18 +27,18 @@
     "unit": "check_forward"
    },
    "made": {
-    "date": "2026-11-13",
+    "date": "2026-12-25",
     "gpu": {
      "compute_cap": "7.0",
      "driver": "550.90.07",
      "name": "Tesla V100-SXM2-16GB"
     },
-    "source_sha256": "1fc1560cadc4242c6a08710d63b79b6bef30d3ec85f2f8088f11a1420f4a489c"
+    "source_sha256": "adb0ed1460f47d64b3c84e9c3849faf838a4e89208c7aeb524bb38c83b1b0ba6"
    },
    "outputs": {
     "con": {
      "dtype": "<f4",
-     "sha256": "16d6639643183465e53134347096895474db259b94742c35c73a5a7be4fc8244",
+     "sha256": "3830a0de61c282360c769ea364a4b5efed8b039e2db74c72f369cce2858a87ce",
      "shape": [
       256,
       64,
@@ -545,7 +47,7 @@
     },
     "info": {
      "dtype": "<i4",
-     "sha256": "1ae9177795235d4100956633a330fcb4547890bf0d6e5a57c57409ec5747d81d",
+     "sha256": "405959c0fbb3d4bca077c376e5dfcb8f58f75d102f45f325403e9b8f90a8a598",
      "shape": [
       256,
       4
@@ -553,7 +55,7 @@
     },
     "qpos": {
      "dtype": "<f4",
-     "sha256": "a7fbc5cad7397c9bac8e162933579ad06612cd46141556201fd0b78fb8a7279c",
+     "sha256": "bf82cc91f6f2883e87ca23afb7a3cc7c4084b9ce2a0f7c972a556e571db531ee",
      "shape": [
       256,
       36
@@ -561,7 +63,7 @@
     },
     "qvel": {
      "dtype": "<f4",
-     "sha256": "43794f8ff7d04744ebd1f3e4f734c9cb80d6a5e1903232b9499822fbc4f7c022",
+     "sha256": "5544a110cff1cf5b19cda6d15cd498ef6f28515fe7431f96ac66d6d697c6fb8a",
      "shape": [
       256,
       35
@@ -569,7 +71,7 @@
     },
     "warm": {
      "dtype": "<f4",
-     "sha256": "1c6166f7816a73c96cef8ca0838ee066d407c93fbe0d460043a91e602b9c2a16",
+     "sha256": "52f4f2f91948cb3688f1488be2623ea373d6a06901f8b8b5a29ddef0a31f5a38",
      "shape": [
       256,
       35
@@ -602,18 +104,18 @@
     "unit": "check_forward"
    },
    "made": {
-    "date": "2026-10-29",
+    "date": "2026-12-25",
     "gpu": {
      "compute_cap": "7.0",
      "driver": "550.90.07",
      "name": "Tesla V100-SXM2-16GB"
     },
-    "source_sha256": "1878a8f8b8119375e929376ac138ae544eed7ce937757660be75eb44487982cb"
+    "source_sha256": "234c4104fa70ac4de4212d5dc62df7eb3753df2e402d96673d852b8878114647"
    },
    "outputs": {
     "con": {
      "dtype": "<f4",
-     "sha256": "aaa26f7b8ae4ac416064776ef7260db86d87c18fe04fe5f3a8c1e7a7c810fa84",
+     "sha256": "9d940c5c95b040e5cd79c1534c41b40fe536562fb1bfaf62dbbbc30ce6dc56c4",
      "shape": [
       256,
       64,
@@ -622,7 +124,7 @@
     },
     "info": {
      "dtype": "<i4",
-     "sha256": "0fe99ba12b90d029893db6770e971cef32bbfa337797fef7221f0aa68decffa9",
+     "sha256": "68086f2051fa271b044d052952fe99f4b0792fef5863929dbc8a4143e896afa4",
      "shape": [
       256,
       4
@@ -630,7 +132,7 @@
     },
     "qpos": {
      "dtype": "<f4",
-     "sha256": "ba9da1a10c00e540b2396c1ca109cff6ccbc24e8a76382d903a06d9b34713816",
+     "sha256": "7ed1f93d53a55bf15115f08cac145a84370f2c51c6100d710d55b8526c24730a",
      "shape": [
       256,
       36
@@ -638,7 +140,7 @@
     },
     "qvel": {
      "dtype": "<f4",
-     "sha256": "710e3b286972292fcb139f97492ade5880c1f4f5dcd8c0a692b0bdcdb6332501",
+     "sha256": "11be520c88b343656ed24a4da9b0c65c65c26882fd4db2d455dfcb7515e2b6a6",
      "shape": [
       256,
       35
@@ -646,7 +148,7 @@
     },
     "warm": {
      "dtype": "<f4",
-     "sha256": "ae1495d4cc678d04f0f4fb536d878e08c67a93595c6b169304c5b9c612366dee",
+     "sha256": "048cc584fcb4f6f119bec482751a72674d91662e3505c56fb3b62641731085a7",
      "shape": [
       256,
       35
@@ -680,18 +182,18 @@
     "unit": "check_forward"
    },
    "made": {
-    "date": "2026-11-13",
+    "date": "2026-12-25",
     "gpu": {
      "compute_cap": "7.0",
      "driver": "550.90.07",
      "name": "Tesla V100-SXM2-16GB"
     },
-    "source_sha256": "1fc1560cadc4242c6a08710d63b79b6bef30d3ec85f2f8088f11a1420f4a489c"
+    "source_sha256": "adb0ed1460f47d64b3c84e9c3849faf838a4e89208c7aeb524bb38c83b1b0ba6"
    },
    "outputs": {
     "con": {
      "dtype": "<f4",
-     "sha256": "13178cc0e3d34214da156e6ac854b7f0848062f1abd1be1dfeef4754e812f036",
+     "sha256": "b0eeb4a5dca1663d0713b01103777af04ce0fbe0c9b29e9a4b26ffe6d0b05fe7",
      "shape": [
       4096,
       64,
@@ -700,7 +202,7 @@
     },
     "info": {
      "dtype": "<i4",
-     "sha256": "5ad8e01f0360168812fd90e9a338fa7a81c3a7c20460b0c41f1b86b7f6e718f2",
+     "sha256": "50a8e91c1981851d0524497c0b3324a0b99d43259c62376a3df82cafe39b8ef8",
      "shape": [
       4096,
       4
@@ -708,7 +210,7 @@
     },
     "qpos": {
      "dtype": "<f4",
-     "sha256": "a9d880ccbde116e878919c460a0f238cf2ee88472b769308c33a2c5bb2283b90",
+     "sha256": "bfc309f1784b0d2df75b8333415bbe7a327e3ae5e52a565367f45848ca7359e2",
      "shape": [
       4096,
       36
@@ -716,7 +218,7 @@
     },
     "qvel": {
      "dtype": "<f4",
-     "sha256": "0a06e053ca41169fd17b66ceca2047133548270a2e681f1e431b81f91e48b169",
+     "sha256": "de702b0e660c72d2c0a2dc910dad2218834a468653b89d7c7305f3f20024e17f",
      "shape": [
       4096,
       35
@@ -724,7 +226,7 @@
     },
     "warm": {
      "dtype": "<f4",
-     "sha256": "2c469b80d3584de85444395b0604a7da03a9d3f500711f24be183b7cc702e1db",
+     "sha256": "d096441bc75d12e23c9a9d2561b3304f4d2e53f9f73e05242243d2ac9b2eaf86",
      "shape": [
       4096,
       35
@@ -758,18 +260,18 @@
     "unit": "check_forward"
    },
    "made": {
-    "date": "2026-11-13",
+    "date": "2026-12-25",
     "gpu": {
      "compute_cap": "7.0",
      "driver": "550.90.07",
      "name": "Tesla V100-SXM2-16GB"
     },
-    "source_sha256": "1fc1560cadc4242c6a08710d63b79b6bef30d3ec85f2f8088f11a1420f4a489c"
+    "source_sha256": "adb0ed1460f47d64b3c84e9c3849faf838a4e89208c7aeb524bb38c83b1b0ba6"
    },
    "outputs": {
     "con": {
      "dtype": "<f4",
-     "sha256": "9e85c5002c80bf3a92f5cb3200c212782789c0ffaea22b24e0f0b6d7e54dd7fd",
+     "sha256": "02ad8055b10a02142531be2574c4521330e6e47f6b92a5382c0542a2a82630d3",
      "shape": [
       4096,
       64,
@@ -778,7 +280,7 @@
     },
     "info": {
      "dtype": "<i4",
-     "sha256": "1087068d55ae2c362265034b8bc9bc4e74f425b2801b5f82b8325f5674c16ae2",
+     "sha256": "1cabc3f52df136edc80aaab2c614a8dee15e44b517bd8af73760dc7317df293d",
      "shape": [
       4096,
       4
@@ -786,7 +288,7 @@
     },
     "qpos": {
      "dtype": "<f4",
-     "sha256": "6ec28f6346d929b5a386f3a7c012e9bc664b86b0ccd85b31366f9e706a7d9529",
+     "sha256": "a598ff4da67e31b5e2f3a81a58f7149f364787bb91b2b55f33ffb4300a89430e",
      "shape": [
       4096,
       36
@@ -794,7 +296,7 @@
     },
     "qvel": {
      "dtype": "<f4",
-     "sha256": "54ceab58098725127abe5eb3e3f6e91fcebb508beeb7d24a5938648b053ff891",
+     "sha256": "68323d6b2c1bd8f27337ce144693d03aaed8c5e94fe175552698b66985959a53",
      "shape": [
       4096,
       35
@@ -802,7 +304,7 @@
     },
     "warm": {
      "dtype": "<f4",
-     "sha256": "81bd60698673d87174f98dd37441bcace8281052eaa69e3abd774664b994f3e1",
+     "sha256": "8213fef5f3048b0a82b31a94a9443af86c6d44ac73b602dbb7235ca7edec1891",
      "shape": [
       4096,
       35
@@ -835,18 +337,18 @@
     "unit": "check_forward"
    },
    "made": {
-    "date": "2026-10-29",
+    "date": "2026-12-25",
     "gpu": {
      "compute_cap": "7.0",
      "driver": "550.90.07",
      "name": "Tesla V100-SXM2-16GB"
     },
-    "source_sha256": "1878a8f8b8119375e929376ac138ae544eed7ce937757660be75eb44487982cb"
+    "source_sha256": "234c4104fa70ac4de4212d5dc62df7eb3753df2e402d96673d852b8878114647"
    },
    "outputs": {
     "con": {
      "dtype": "<f4",
-     "sha256": "5ce36d16dd562b81193705ec50336432e146cf542c08785cfac643e96cc39fe8",
+     "sha256": "2e7e8a229d265ad24cab07e9531a0f7959c4b4ed7d7df9e353be16dccdc68ef7",
      "shape": [
       4096,
       64,
@@ -855,7 +357,7 @@
     },
     "info": {
      "dtype": "<i4",
-     "sha256": "6570ca25c49fb1363fab67139466d85f84330f7ad7d84f87c515dcef31a507e4",
+     "sha256": "be7ae5c10c2c16171e05c2a3119ee2ce663a9e88cff894790a1dbe69e7e2e16a",
      "shape": [
       4096,
       4
@@ -863,7 +365,7 @@
     },
     "qpos": {
      "dtype": "<f4",
-     "sha256": "9c77a48caa87a1c23dd34885e7b7bab86c97ff2c3e719c88dd0c71cd19215b1e",
+     "sha256": "915f49956f90c8b4f1d33063293200986b2bb768079fb4d26d71c06d3e033ecf",
      "shape": [
       4096,
       36
@@ -871,7 +373,7 @@
     },
     "qvel": {
      "dtype": "<f4",
-     "sha256": "a749319d7972917263be307bfed29d76e8ce794a4ea998dff316c48cbbf74e33",
+     "sha256": "eeaf621e2aaa3f7c9dcd6b13a4f26237df4aaefbc6ceadaf1262d16998571f0b",
      "shape": [
       4096,
       35
@@ -879,7 +381,7 @@
     },
     "warm": {
      "dtype": "<f4",
-     "sha256": "fae6dd99f6b66a3d16275acd7c78ab430201c36607043740fb018c2dc3b67bc8",
+     "sha256": "0d4edaf15f5f27e2df6f2503bb24d1d6dfa27b557ce7a4584b902f7fd38a725a",
      "shape": [
       4096,
       35
@@ -912,18 +414,18 @@
     "unit": "check_forward"
    },
    "made": {
-    "date": "2026-10-29",
+    "date": "2026-12-25",
     "gpu": {
      "compute_cap": "7.0",
      "driver": "550.90.07",
      "name": "Tesla V100-SXM2-16GB"
     },
-    "source_sha256": "1878a8f8b8119375e929376ac138ae544eed7ce937757660be75eb44487982cb"
+    "source_sha256": "234c4104fa70ac4de4212d5dc62df7eb3753df2e402d96673d852b8878114647"
    },
    "outputs": {
     "con": {
      "dtype": "<f4",
-     "sha256": "aac93e6ebb65e18a3a030ad5d3335ec355555bc69ff5b876cded2d564436417e",
+     "sha256": "c3e16023c11f6451001bb0137b8a9c087dc0a26d0bfa0bbcf46de1dbccdee081",
      "shape": [
       4096,
       64,
@@ -932,7 +434,7 @@
     },
     "info": {
      "dtype": "<i4",
-     "sha256": "347e75ebe36a259ff799532bb1410d05f07a4abe7c3e4be5ac7bb955b7a386ac",
+     "sha256": "fd460a1351218c1047b5314dd1b85427fa4e44035cda158ebe4cf68726cb6cce",
      "shape": [
       4096,
       4
@@ -940,7 +442,7 @@
     },
     "qpos": {
      "dtype": "<f4",
-     "sha256": "81ac291416d1ea201f706d783a3a2c2e3218794c6f7ce1a979c75500640b48f2",
+     "sha256": "ec55e6fcc174be7a9f377f7481ff6c5e705df17b7ef464800775640e6ab39c11",
      "shape": [
       4096,
       36
@@ -948,7 +450,7 @@
     },
     "qvel": {
      "dtype": "<f4",
-     "sha256": "8bf75dbe9ed53df66083cdd032949e3910e8b97ef329527473b1d3117fabc7d2",
+     "sha256": "b919b1d176c3b34c149efbe9024582ff4202d14fb1757e9fc8707ecc3b074845",
      "shape": [
       4096,
       35
@@ -956,7 +458,7 @@
     },
     "tape": {
      "dtype": "<f4",
-     "sha256": "b460144c48185d9c705ecf95fde3666e379ed7f968b02ec45d9640afd2020ec3",
+     "sha256": "a805cbaa25d7158c8a6508ad1de6149e58454ab85e04043a103e23d137c9c385",
      "shape": [
       4096,
       4,
@@ -965,7 +467,7 @@
     },
     "warm": {
      "dtype": "<f4",
-     "sha256": "9a77e03478ce3f0a633659cce6e9bad03c208ecfa0a447278c61604b793ed08a",
+     "sha256": "a5bf28e3fabcfbcfa53be072b6e2fb430b8fea1c83fbea80207df68463506ab5",
      "shape": [
       4096,
       35
@@ -999,18 +501,18 @@
     "unit": "check_forward"
    },
    "made": {
-    "date": "2026-11-13",
+    "date": "2026-12-25",
     "gpu": {
      "compute_cap": "7.0",
      "driver": "550.90.07",
      "name": "Tesla V100-SXM2-16GB"
     },
-    "source_sha256": "1fc1560cadc4242c6a08710d63b79b6bef30d3ec85f2f8088f11a1420f4a489c"
+    "source_sha256": "adb0ed1460f47d64b3c84e9c3849faf838a4e89208c7aeb524bb38c83b1b0ba6"
    },
    "outputs": {
     "con": {
      "dtype": "<f4",
-     "sha256": "733f7787d4d4c0cd8456b3cb10f71a595342dcdbd783abcf8b691f74be62b748",
+     "sha256": "6c3b327ae1ba4f2046f98b05bc671de907f66b0b3712ea8dadf0077f69c4b327",
      "shape": [
       256,
       64,
@@ -1019,7 +521,7 @@
     },
     "info": {
      "dtype": "<i4",
-     "sha256": "843bd0f378e1ac9ba852ffaacea7fe5f398d4b00f282d441983299a20a41f1f8",
+     "sha256": "66e860c25ce1ffcb8d9d39e2e4a7138db4eb9636596c715ed7408b2ab47c5b66",
      "shape": [
       256,
       4
@@ -1027,7 +529,7 @@
     },
     "qpos": {
      "dtype": "<f4",
-     "sha256": "58f91a38972b8a34f5c63bc8407921272348ec0610fc2a717a68a0de5b5ed5fb",
+     "sha256": "4a1317c58281e67dff8fb29fa9696eb16d5672c81959c5b12759138925237e25",
      "shape": [
       256,
       36
@@ -1035,7 +537,7 @@
     },
     "qvel": {
      "dtype": "<f4",
-     "sha256": "da96c976e0297f699e73d12f1e08825e6ae2b4f0ed12f78719fe91f002cabae0",
+     "sha256": "8492cdc6291c507e5e0378780d989bf5e90b4f06ffc9dd9b5ecc6f274d965409",
      "shape": [
       256,
       35
@@ -1043,7 +545,7 @@
     },
     "warm": {
      "dtype": "<f4",
-     "sha256": "ebcd29ac9a01062dcc475a841ef8df3059a94323902a6bc5dc3100c61e7d8ce2",
+     "sha256": "5fb097ecd845193b62cb0bf3970cf71c21dcaae148ca99816b3ac24d9672b057",
      "shape": [
       256,
       35
@@ -1076,18 +578,18 @@
     "unit": "check_forward"
    },
    "made": {
-    "date": "2026-10-29",
+    "date": "2026-12-25",
     "gpu": {
      "compute_cap": "7.0",
      "driver": "550.90.07",
      "name": "Tesla V100-SXM2-16GB"
     },
-    "source_sha256": "1878a8f8b8119375e929376ac138ae544eed7ce937757660be75eb44487982cb"
+    "source_sha256": "234c4104fa70ac4de4212d5dc62df7eb3753df2e402d96673d852b8878114647"
    },
    "outputs": {
     "con": {
      "dtype": "<f4",
-     "sha256": "7a32e4fd191325112c33cb2904b86db4cdcb8e94c38e35c03ff4c053c895eb3d",
+     "sha256": "4e8c608cc00adb72575244d6f9b6bf0e07e8688a0d47f028948d54458dffdd12",
      "shape": [
       256,
       64,
@@ -1096,7 +598,7 @@
     },
     "info": {
      "dtype": "<i4",
-     "sha256": "d8c231a6e1c1acfa2135cbc833a8146d5a3c35932b9371ee7a1c1ce82756d305",
+     "sha256": "d0400b7d4704474a48e6a06c3a40ff10a1988fc1e1df5d0a1c45a6a21a8230f8",
      "shape": [
       256,
       4
@@ -1104,7 +606,7 @@
     },
     "qpos": {
      "dtype": "<f4",
-     "sha256": "4296ae1708830ef31087af9e78e8c8d3f066a514cc4e24d6c99e33eadbd31187",
+     "sha256": "5b7ee9691c15f42416188e90e11efe8f02d904158e453c689c146d390241ef77",
      "shape": [
       256,
       36
@@ -1112,7 +614,7 @@
     },
     "qvel": {
      "dtype": "<f4",
-     "sha256": "1762e26abc1f7ecdb371cd2aa8972a24d7cf32996f8129f69d77c448ed8e4045",
+     "sha256": "2f2a45e3a53fc63f2cae148ab318dcc3ab94b3b842d4c88b35546565099ac4cc",
      "shape": [
       256,
       35
@@ -1120,7 +622,7 @@
     },
     "warm": {
      "dtype": "<f4",
-     "sha256": "38f33768fd73289542f552eeafb4aa4ef22f0c14d03ae326df320c094618b0e8",
+     "sha256": "7eff8c71fa5281851322392099c597d3e68a3f20cac4392a8aca3f2c2e873d36",
      "shape": [
       256,
       35
@@ -1154,18 +656,18 @@
     "unit": "check_forward"
    },
    "made": {
-    "date": "2026-11-13",
+    "date": "2026-12-25",
     "gpu": {
      "compute_cap": "7.0",
      "driver": "550.90.07",
      "name": "Tesla V100-SXM2-16GB"
     },
-    "source_sha256": "1fc1560cadc4242c6a08710d63b79b6bef30d3ec85f2f8088f11a1420f4a489c"
+    "source_sha256": "adb0ed1460f47d64b3c84e9c3849faf838a4e89208c7aeb524bb38c83b1b0ba6"
    },
    "outputs": {
     "con": {
      "dtype": "<f4",
-     "sha256": "40cb242de5d446d352c34ec6d60b0d7543c994ce7d6e83925d350889ef0415e7",
+     "sha256": "bf23659fcbde0c069137bd5bdd5d2146400c96c9d9fa56b232bdab47c9a51636",
      "shape": [
       4096,
       64,
@@ -1174,7 +676,7 @@
     },
     "info": {
      "dtype": "<i4",
-     "sha256": "66b86018236d36b1b774e0dcc11a572f40fc421a923374fef24bf0e55fa994e3",
+     "sha256": "91a415cd7a1647751f79f7d965b11e430774077946e778a71ecc76a6ef18034c",
      "shape": [
       4096,
       4
@@ -1182,7 +684,7 @@
     },
     "qpos": {
      "dtype": "<f4",
-     "sha256": "4a2cf25d3becb34eccf0824094b66aa43ddb5a3163d18d99380006b29f022aff",
+     "sha256": "2aa2545fdb9ec51b898f7dc38479fcd15e89f37ebfecb62a125df56bf94af357",
      "shape": [
       4096,
       36
@@ -1190,7 +692,7 @@
     },
     "qvel": {
      "dtype": "<f4",
-     "sha256": "fc57d8b23432f228f14f38fed88938ff6ae8639d95afea30f192b1dc0795c3a8",
+     "sha256": "00346de9c45995090a1b4552d7bfa7e3976d4ab177bb1f74b67a571caa78e57b",
      "shape": [
       4096,
       35
@@ -1198,7 +700,7 @@
     },
     "warm": {
      "dtype": "<f4",
-     "sha256": "83f62e03785bba25f7408533b8b205c73723ffb2f73c454bade2b49bb69d6762",
+     "sha256": "e85b2e356e4d29ce6588eaeb29ce6ed46eb140219822175ee8cf13ac271e9b31",
      "shape": [
       4096,
       35
@@ -1232,18 +734,18 @@
     "unit": "check_forward"
    },
    "made": {
-    "date": "2026-11-13",
+    "date": "2026-12-25",
     "gpu": {
      "compute_cap": "7.0",
      "driver": "550.90.07",
      "name": "Tesla V100-SXM2-16GB"
     },
-    "source_sha256": "1fc1560cadc4242c6a08710d63b79b6bef30d3ec85f2f8088f11a1420f4a489c"
+    "source_sha256": "adb0ed1460f47d64b3c84e9c3849faf838a4e89208c7aeb524bb38c83b1b0ba6"
    },
    "outputs": {
     "con": {
      "dtype": "<f4",
-     "sha256": "58d298481812a6b0185bd4bb039e3f501c3b739031995b0737b2a2e1b9311eb3",
+     "sha256": "13048a99aacdb0fa45dd13d8cb5bb4ce3ba6cc46e05e8164161bde674c0d08f7",
      "shape": [
       4096,
       64,
@@ -1252,7 +754,7 @@
     },
     "info": {
      "dtype": "<i4",
-     "sha256": "7cce850fa103b3e6ef80cd9c2fa68577532ef4c578e94fba2d23fe45902ae02c",
+     "sha256": "b93752669d57cffe2db8d7cb2c924b3b2005c157ff5087920df371a56cc4cc05",
      "shape": [
       4096,
       4
@@ -1260,7 +762,7 @@
     },
     "qpos": {
      "dtype": "<f4",
-     "sha256": "7ba1ef7e1d66d2d8eb2aeb1f2db908324f157a2811a891a520120d49faed9841",
+     "sha256": "3a1c99344ee671de48bb2e913ae2b3a30e876a9b74f6bf49c695212ce9575ce5",
      "shape": [
       4096,
       36
@@ -1268,7 +770,7 @@
     },
     "qvel": {
      "dtype": "<f4",
-     "sha256": "ca2067bd7d64b5b05a0f77889ad6fe299589545877d178ad9d6e7abf5e5740a5",
+     "sha256": "75f8f493cdc7e368f0d2f2eb3bc6e4704e7c90a04a675297398c0bc2fc9edbdf",
      "shape": [
       4096,
       35
@@ -1276,7 +778,7 @@
     },
     "warm": {
      "dtype": "<f4",
-     "sha256": "97efe27eca1af8865d1ba17c8c73258cdc280c6c5d95ec3e3696c113e79a8d0e",
+     "sha256": "71f64c64afff0b9d2b69db3a03705ed434b93a0d7d0189e8a22fb0dc827794db",
      "shape": [
       4096,
       35
@@ -1309,18 +811,18 @@
     "unit": "check_forward"
    },
    "made": {
-    "date": "2026-10-29",
+    "date": "2026-12-25",
     "gpu": {
      "compute_cap": "7.0",
      "driver": "550.90.07",
      "name": "Tesla V100-SXM2-16GB"
     },
-    "source_sha256": "1878a8f8b8119375e929376ac138ae544eed7ce937757660be75eb44487982cb"
+    "source_sha256": "234c4104fa70ac4de4212d5dc62df7eb3753df2e402d96673d852b8878114647"
    },
    "outputs": {
     "con": {
      "dtype": "<f4",
-     "sha256": "342550a52d0383325361cfcdab2ede1fc30c3e4802253a679bba0b6a9574648e",
+     "sha256": "007eab3077313d8bd8d880050f9ce7827d61fabc518d00c22310fac51c2f5aef",
      "shape": [
       4096,
       64,
@@ -1329,7 +831,7 @@
     },
     "info": {
      "dtype": "<i4",
-     "sha256": "ba56c8f4e0aad70db106eb40ae14d4cb7cc4a86a3c2e219a5e14f83ff5216ab4",
+     "sha256": "1f2871fd79e37efdd6bba87ea23f1837e3ccbe6a4e8773675bdd2104f3075b10",
      "shape": [
       4096,
       4
@@ -1337,7 +839,7 @@
     },
     "qpos": {
      "dtype": "<f4",
-     "sha256": "e071a4fd2355e52a1ba182b48c525fea1bb07efd572967b381274e1fe7dabd4f",
+     "sha256": "f32660d765763df30012e8918ff9e6fbb9cdd267af2ffe00aff2892aad5d7f65",
      "shape": [
       4096,
       36
@@ -1345,7 +847,7 @@
     },
     "qvel": {
      "dtype": "<f4",
-     "sha256": "094b3fe352f03df0035a6e55cf30ef0d546bfb6695ea9230705749d28908d469",
+     "sha256": "9218ebb8ded625f59d26e00711e20337b1d72ac807b586fb911f5e40c2ec20d8",
      "shape": [
       4096,
       35
@@ -1353,7 +855,7 @@
     },
     "warm": {
      "dtype": "<f4",
-     "sha256": "e5c7fb528a24db0e163a6948aa20f851680864cf8c3b372f1e96198fe38dcd44",
+     "sha256": "238b5657b522168577afa5783dee3d6b9de0a9ca414e66549059a14e0e6cecb4",
      "shape": [
       4096,
       35
@@ -1386,18 +888,18 @@
     "unit": "check_forward"
    },
    "made": {
-    "date": "2026-10-29",
+    "date": "2026-12-25",
     "gpu": {
      "compute_cap": "7.0",
      "driver": "550.90.07",
      "name": "Tesla V100-SXM2-16GB"
     },
-    "source_sha256": "1878a8f8b8119375e929376ac138ae544eed7ce937757660be75eb44487982cb"
+    "source_sha256": "234c4104fa70ac4de4212d5dc62df7eb3753df2e402d96673d852b8878114647"
    },
    "outputs": {
     "con": {
      "dtype": "<f4",
-     "sha256": "9b7eb78c9ed97fee0bbf46f568d197ff328fbc69cbe2f81be9218087ab145843",
+     "sha256": "25f147ee489f9b65d1a95cddd0d97f569b5d2d944e5fac4f69b9c652f277d4c0",
      "shape": [
       4096,
       64,
@@ -1406,7 +908,7 @@
     },
     "info": {
      "dtype": "<i4",
-     "sha256": "5334d667d55441ae3089377e2a51547f28f82f508e4ae3be9eab6ffee6623850",
+     "sha256": "a082d0e967ccadbf18df7d3ac5cd2fa36abee3762966b8ef85aedd138f3d64da",
      "shape": [
       4096,
       4
@@ -1414,7 +916,7 @@
     },
     "qpos": {
      "dtype": "<f4",
-     "sha256": "ac53ce34038a1b759ac353951f7a0d4168cd5778650f14b30da967fe228ea406",
+     "sha256": "0e075b5faffdb88e2f06a8928cfe3ea1cb9244162f4ccae7aa745335d6e6a308",
      "shape": [
       4096,
       36
@@ -1422,7 +924,7 @@
     },
     "qvel": {
      "dtype": "<f4",
-     "sha256": "9ab9fcc4b4071c1dbbeec1fbf87d09cb86b1428ed7c8fcbeb5fd916361d3b6c9",
+     "sha256": "05898d612ee22b0b575a376f11db33944e79af964b3901f116da284d8d057188",
      "shape": [
       4096,
       35
@@ -1430,7 +932,7 @@
     },
     "tape": {
      "dtype": "<f4",
-     "sha256": "1c6503800b0d1c9fec91cac16cd56c2a3047cbb1adca8f5ea5a10de84a8241c4",
+     "sha256": "96869571ec26c80e79f9117be62bcac6caaa5f12c41cc646921446fd95518f55",
      "shape": [
       4096,
       4,
@@ -1439,505 +941,7 @@
     },
     "warm": {
      "dtype": "<f4",
-     "sha256": "21d2c3a2cca9dbe4c9e0c890f29ec095bb4e1c6bc4800bb4a96eb5805c8bb657",
-     "shape": [
-      4096,
-      35
-     ]
-    }
-   }
-  },
-  {
-   "key": {
-    "build": {
-     "arch": "sm_90",
-     "forward_flags": [
-      "-arch=sm_90"
-     ],
-     "nvcc": "12.8.93",
-     "options": [
-      "-DSPLIT_PRE_MINB=16",
-      "-DSPLIT_POST_MAXNREG=128"
-     ]
-    },
-    "corpus": "mf_s0",
-    "inputs_sha256": "88c57f6787989e34ae09bd1d611abf080f4b146250d040d89e17360e7a94c8a3",
-    "model_sha256": "757b0997d992073b645732a1daaeab92587f00e29691b93aa76094a3f02ef379",
-    "run": {
-     "fused": false,
-     "iterations": 50,
-     "nworld": 256,
-     "select": "truth",
-     "substeps": 4,
-     "tape": false,
-     "tolerance": 1e-08
-    },
-    "unit": "check_forward"
-   },
-   "made": {
-    "date": "2026-10-29",
-    "gpu": {
-     "compute_cap": "9.0",
-     "driver": "595.91.07",
-     "name": "NVIDIA H100 80GB HBM3"
-    },
-    "source_sha256": "30f259f21333581e336c2f08f0eb1524b5872b46341453428ac547de668f51ae"
-   },
-   "outputs": {
-    "con": {
-     "dtype": "<f4",
-     "sha256": "aaa26f7b8ae4ac416064776ef7260db86d87c18fe04fe5f3a8c1e7a7c810fa84",
-     "shape": [
-      256,
-      64,
-      8
-     ]
-    },
-    "info": {
-     "dtype": "<i4",
-     "sha256": "0fe99ba12b90d029893db6770e971cef32bbfa337797fef7221f0aa68decffa9",
-     "shape": [
-      256,
-      4
-     ]
-    },
-    "qpos": {
-     "dtype": "<f4",
-     "sha256": "ba9da1a10c00e540b2396c1ca109cff6ccbc24e8a76382d903a06d9b34713816",
-     "shape": [
-      256,
-      36
-     ]
-    },
-    "qvel": {
-     "dtype": "<f4",
-     "sha256": "710e3b286972292fcb139f97492ade5880c1f4f5dcd8c0a692b0bdcdb6332501",
-     "shape": [
-      256,
-      35
-     ]
-    },
-    "warm": {
-     "dtype": "<f4",
-     "sha256": "ae1495d4cc678d04f0f4fb536d878e08c67a93595c6b169304c5b9c612366dee",
-     "shape": [
-      256,
-      35
-     ]
-    }
-   }
-  },
-  {
-   "key": {
-    "build": {
-     "arch": "sm_90",
-     "forward_flags": [
-      "-arch=sm_90"
-     ],
-     "nvcc": "12.8.93",
-     "options": [
-      "-DSPLIT_PRE_MINB=16",
-      "-DSPLIT_POST_MAXNREG=128"
-     ]
-    },
-    "corpus": "mf_s0",
-    "inputs_sha256": "b2dbcd8858ec807cb2e4dfc9641c625bbfaeed44c688c2440185f2e9ee0a0253",
-    "model_sha256": "757b0997d992073b645732a1daaeab92587f00e29691b93aa76094a3f02ef379",
-    "run": {
-     "fused": false,
-     "iterations": 50,
-     "nworld": 4096,
-     "select": "first",
-     "substeps": 1,
-     "tape": false,
-     "tolerance": 1e-08
-    },
-    "unit": "check_forward"
-   },
-   "made": {
-    "date": "2026-10-29",
-    "gpu": {
-     "compute_cap": "9.0",
-     "driver": "595.91.07",
-     "name": "NVIDIA H100 80GB HBM3"
-    },
-    "source_sha256": "30f259f21333581e336c2f08f0eb1524b5872b46341453428ac547de668f51ae"
-   },
-   "outputs": {
-    "con": {
-     "dtype": "<f4",
-     "sha256": "5ce36d16dd562b81193705ec50336432e146cf542c08785cfac643e96cc39fe8",
-     "shape": [
-      4096,
-      64,
-      8
-     ]
-    },
-    "info": {
-     "dtype": "<i4",
-     "sha256": "6570ca25c49fb1363fab67139466d85f84330f7ad7d84f87c515dcef31a507e4",
-     "shape": [
-      4096,
-      4
-     ]
-    },
-    "qpos": {
-     "dtype": "<f4",
-     "sha256": "9c77a48caa87a1c23dd34885e7b7bab86c97ff2c3e719c88dd0c71cd19215b1e",
-     "shape": [
-      4096,
-      36
-     ]
-    },
-    "qvel": {
-     "dtype": "<f4",
-     "sha256": "a749319d7972917263be307bfed29d76e8ce794a4ea998dff316c48cbbf74e33",
-     "shape": [
-      4096,
-      35
-     ]
-    },
-    "warm": {
-     "dtype": "<f4",
-     "sha256": "fae6dd99f6b66a3d16275acd7c78ab430201c36607043740fb018c2dc3b67bc8",
-     "shape": [
-      4096,
-      35
-     ]
-    }
-   }
-  },
-  {
-   "key": {
-    "build": {
-     "arch": "sm_90",
-     "forward_flags": [
-      "-arch=sm_90"
-     ],
-     "nvcc": "12.8.93",
-     "options": [
-      "-DSPLIT_PRE_MINB=16",
-      "-DSPLIT_POST_MAXNREG=128"
-     ]
-    },
-    "corpus": "mf_s0",
-    "inputs_sha256": "b2dbcd8858ec807cb2e4dfc9641c625bbfaeed44c688c2440185f2e9ee0a0253",
-    "model_sha256": "757b0997d992073b645732a1daaeab92587f00e29691b93aa76094a3f02ef379",
-    "run": {
-     "fused": false,
-     "iterations": 50,
-     "nworld": 4096,
-     "select": "first",
-     "substeps": 4,
-     "tape": true,
-     "tolerance": 1e-08
-    },
-    "unit": "check_forward"
-   },
-   "made": {
-    "date": "2026-10-29",
-    "gpu": {
-     "compute_cap": "9.0",
-     "driver": "595.91.07",
-     "name": "NVIDIA H100 80GB HBM3"
-    },
-    "source_sha256": "30f259f21333581e336c2f08f0eb1524b5872b46341453428ac547de668f51ae"
-   },
-   "outputs": {
-    "con": {
-     "dtype": "<f4",
-     "sha256": "aac93e6ebb65e18a3a030ad5d3335ec355555bc69ff5b876cded2d564436417e",
-     "shape": [
-      4096,
-      64,
-      8
-     ]
-    },
-    "info": {
-     "dtype": "<i4",
-     "sha256": "347e75ebe36a259ff799532bb1410d05f07a4abe7c3e4be5ac7bb955b7a386ac",
-     "shape": [
-      4096,
-      4
-     ]
-    },
-    "qpos": {
-     "dtype": "<f4",
-     "sha256": "81ac291416d1ea201f706d783a3a2c2e3218794c6f7ce1a979c75500640b48f2",
-     "shape": [
-      4096,
-      36
-     ]
-    },
-    "qvel": {
-     "dtype": "<f4",
-     "sha256": "8bf75dbe9ed53df66083cdd032949e3910e8b97ef329527473b1d3117fabc7d2",
-     "shape": [
-      4096,
-      35
-     ]
-    },
-    "tape": {
-     "dtype": "<f4",
-     "sha256": "b460144c48185d9c705ecf95fde3666e379ed7f968b02ec45d9640afd2020ec3",
-     "shape": [
-      4096,
-      4,
-      1472
-     ]
-    },
-    "warm": {
-     "dtype": "<f4",
-     "sha256": "9a77e03478ce3f0a633659cce6e9bad03c208ecfa0a447278c61604b793ed08a",
-     "shape": [
-      4096,
-      35
-     ]
-    }
-   }
-  },
-  {
-   "key": {
-    "build": {
-     "arch": "sm_90",
-     "forward_flags": [
-      "-arch=sm_90"
-     ],
-     "nvcc": "12.8.93",
-     "options": [
-      "-DSPLIT_PRE_MINB=16",
-      "-DSPLIT_POST_MAXNREG=128"
-     ]
-    },
-    "corpus": "mf_s1",
-    "inputs_sha256": "a67672f096e21a39d0699c2ce66fd79f46489b9c4057a34fb191fc4488f6c604",
-    "model_sha256": "757b0997d992073b645732a1daaeab92587f00e29691b93aa76094a3f02ef379",
-    "run": {
-     "fused": false,
-     "iterations": 50,
-     "nworld": 256,
-     "select": "truth",
-     "substeps": 4,
-     "tape": false,
-     "tolerance": 1e-08
-    },
-    "unit": "check_forward"
-   },
-   "made": {
-    "date": "2026-10-29",
-    "gpu": {
-     "compute_cap": "9.0",
-     "driver": "595.91.07",
-     "name": "NVIDIA H100 80GB HBM3"
-    },
-    "source_sha256": "30f259f21333581e336c2f08f0eb1524b5872b46341453428ac547de668f51ae"
-   },
-   "outputs": {
-    "con": {
-     "dtype": "<f4",
-     "sha256": "7a32e4fd191325112c33cb2904b86db4cdcb8e94c38e35c03ff4c053c895eb3d",
-     "shape": [
-      256,
-      64,
-      8
-     ]
-    },
-    "info": {
-     "dtype": "<i4",
-     "sha256": "d8c231a6e1c1acfa2135cbc833a8146d5a3c35932b9371ee7a1c1ce82756d305",
-     "shape": [
-      256,
-      4
-     ]
-    },
-    "qpos": {
-     "dtype": "<f4",
-     "sha256": "4296ae1708830ef31087af9e78e8c8d3f066a514cc4e24d6c99e33eadbd31187",
-     "shape": [
-      256,
-      36
-     ]
-    },
-    "qvel": {
-     "dtype": "<f4",
-     "sha256": "1762e26abc1f7ecdb371cd2aa8972a24d7cf32996f8129f69d77c448ed8e4045",
-     "shape": [
-      256,
-      35
-     ]
-    },
-    "warm": {
-     "dtype": "<f4",
-     "sha256": "38f33768fd73289542f552eeafb4aa4ef22f0c14d03ae326df320c094618b0e8",
-     "shape": [
-      256,
-      35
-     ]
-    }
-   }
-  },
-  {
-   "key": {
-    "build": {
-     "arch": "sm_90",
-     "forward_flags": [
-      "-arch=sm_90"
-     ],
-     "nvcc": "12.8.93",
-     "options": [
-      "-DSPLIT_PRE_MINB=16",
-      "-DSPLIT_POST_MAXNREG=128"
-     ]
-    },
-    "corpus": "mf_s1",
-    "inputs_sha256": "f5956e18dfcfee6088c9e3c6c32b27f74076bb103c50cebc9f1600372ed452cd",
-    "model_sha256": "757b0997d992073b645732a1daaeab92587f00e29691b93aa76094a3f02ef379",
-    "run": {
-     "fused": false,
-     "iterations": 50,
-     "nworld": 4096,
-     "select": "first",
-     "substeps": 1,
-     "tape": false,
-     "tolerance": 1e-08
-    },
-    "unit": "check_forward"
-   },
-   "made": {
-    "date": "2026-10-29",
-    "gpu": {
-     "compute_cap": "9.0",
-     "driver": "595.91.07",
-     "name": "NVIDIA H100 80GB HBM3"
-    },
-    "source_sha256": "30f259f21333581e336c2f08f0eb1524b5872b46341453428ac547de668f51ae"
-   },
-   "outputs": {
-    "con": {
-     "dtype": "<f4",
-     "sha256": "342550a52d0383325361cfcdab2ede1fc30c3e4802253a679bba0b6a9574648e",
-     "shape": [
-      4096,
-      64,
-      8
-     ]
-    },
-    "info": {
-     "dtype": "<i4",
-     "sha256": "ba56c8f4e0aad70db106eb40ae14d4cb7cc4a86a3c2e219a5e14f83ff5216ab4",
-     "shape": [
-      4096,
-      4
-     ]
-    },
-    "qpos": {
-     "dtype": "<f4",
-     "sha256": "e071a4fd2355e52a1ba182b48c525fea1bb07efd572967b381274e1fe7dabd4f",
-     "shape": [
-      4096,
-      36
-     ]
-    },
-    "qvel": {
-     "dtype": "<f4",
-     "sha256": "094b3fe352f03df0035a6e55cf30ef0d546bfb6695ea9230705749d28908d469",
-     "shape": [
-      4096,
-      35
-     ]
-    },
-    "warm": {
-     "dtype": "<f4",
-     "sha256": "e5c7fb528a24db0e163a6948aa20f851680864cf8c3b372f1e96198fe38dcd44",
-     "shape": [
-      4096,
-      35
-     ]
-    }
-   }
-  },
-  {
-   "key": {
-    "build": {
-     "arch": "sm_90",
-     "forward_flags": [
-      "-arch=sm_90"
-     ],
-     "nvcc": "12.8.93",
-     "options": [
-      "-DSPLIT_PRE_MINB=16",
-      "-DSPLIT_POST_MAXNREG=128"
-     ]
-    },
-    "corpus": "mf_s1",
-    "inputs_sha256": "f5956e18dfcfee6088c9e3c6c32b27f74076bb103c50cebc9f1600372ed452cd",
-    "model_sha256": "757b0997d992073b645732a1daaeab92587f00e29691b93aa76094a3f02ef379",
-    "run": {
-     "fused": false,
-     "iterations": 50,
-     "nworld": 4096,
-     "select": "first",
-     "substeps": 4,
-     "tape": true,
-     "tolerance": 1e-08
-    },
-    "unit": "check_forward"
-   },
-   "made": {
-    "date": "2026-10-29",
-    "gpu": {
-     "compute_cap": "9.0",
-     "driver": "595.91.07",
-     "name": "NVIDIA H100 80GB HBM3"
-    },
-    "source_sha256": "30f259f21333581e336c2f08f0eb1524b5872b46341453428ac547de668f51ae"
-   },
-   "outputs": {
-    "con": {
-     "dtype": "<f4",
-     "sha256": "9b7eb78c9ed97fee0bbf46f568d197ff328fbc69cbe2f81be9218087ab145843",
-     "shape": [
-      4096,
-      64,
-      8
-     ]
-    },
-    "info": {
-     "dtype": "<i4",
-     "sha256": "5334d667d55441ae3089377e2a51547f28f82f508e4ae3be9eab6ffee6623850",
-     "shape": [
-      4096,
-      4
-     ]
-    },
-    "qpos": {
-     "dtype": "<f4",
-     "sha256": "ac53ce34038a1b759ac353951f7a0d4168cd5778650f14b30da967fe228ea406",
-     "shape": [
-      4096,
-      36
-     ]
-    },
-    "qvel": {
-     "dtype": "<f4",
-     "sha256": "9ab9fcc4b4071c1dbbeec1fbf87d09cb86b1428ed7c8fcbeb5fd916361d3b6c9",
-     "shape": [
-      4096,
-      35
-     ]
-    },
-    "tape": {
-     "dtype": "<f4",
-     "sha256": "1c6503800b0d1c9fec91cac16cd56c2a3047cbb1adca8f5ea5a10de84a8241c4",
-     "shape": [
-      4096,
-      4,
-      1472
-     ]
-    },
-    "warm": {
-     "dtype": "<f4",
-     "sha256": "21d2c3a2cca9dbe4c9e0c890f29ec095bb4e1c6bc4800bb4a96eb5805c8bb657",
+     "sha256": "8bffd05bf02048824f63bdb224f91feaca09b9942367a7b0f307bd83e21a9569",
      "shape": [
       4096,
       35

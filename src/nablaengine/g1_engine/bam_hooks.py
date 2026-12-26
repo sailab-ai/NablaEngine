@@ -6,10 +6,10 @@ PRE_BLOCK = """#if DK_BAM
   float bsc;
   {
     float st = 0.f;
-    for (int i = lane; i < NV; i += 32) if (i >= 6) st += fabsf(s.btau[i]);
+    for (int i = lane; i < NV; i += 32) if (BAM_SV(i)) st += fabsf(s.btau[i]);
     st = warp_sum(st);
     bsc = fmaxf(s.bvin - s.bdrop * st, BAM_VIN_MIN) * (1.f / BAM_VIN_NOM);
-    for (int i = lane; i < NV; i += 32) s.bfl[i] = i >= 6 ? bam_budget(s.btau[i], s.bext[i], s.qvel[i]) : 0.f;
+    for (int i = lane; i < NV; i += 32) s.bfl[i] = BAM_SV(i) ? bam_budget(s.btau[i], s.bext[i], s.qvel[i]) : 0.f;
     if (rec) {  // tape: the scale and the torques the budget came from (then the servo forces, below)
       if (lane == 0) __stcs(rec + OFF_BAM, bsc);
       for (int i = lane; i < NV; i += 32) { __stcs(rec + OFF_BAM + 1 + i, s.btau[i]); __stcs(rec + OFF_BAM + 1 + NV + i, s.bext[i]); }
@@ -21,7 +21,7 @@ PRE_BLOCK = """#if DK_BAM
 """
 POST_BLOCK = """#if DK_BAM
   // BAM (bam_hooks): this solve's external torque, ext = M a - act + d v (substep_pre) - the dof's friction row force
-  for (int i = lane; i < NV; i += 32) if (i >= 6) s.bext[i] += s.Ma[i];
+  for (int i = lane; i < NV; i += 32) if (BAM_SV(i)) s.bext[i] += s.Ma[i];
   __syncwarp();
   for (int r = lane; r < NFLOSS; r += 32) {
     float ds, dd, c;
@@ -64,7 +64,7 @@ ENGINE = (
      "        clamp = act <= -c_frclim[i] || act >= c_frclim[i];  // at the limit: MuJoCo Warp's actuator_lam test\n",
      "        act = fminf(fmaxf(act, -BAM_SCALE(c_frclim[i])), BAM_SCALE(c_frclim[i]));\n"
      "        clamp = act <= -BAM_SCALE(c_frclim[i]) || act >= BAM_SCALE(c_frclim[i]);  // at the limit: MuJoCo Warp's actuator_lam test\n", 1),
-    (QSM, QSM + "#if DK_BAM\n      if (i >= 6) { s.btau[i] = act - BAM_KD * s.qvel[i]; s.bext[i] = c_damp[i] * s.qvel[i] - act; }  // (bam_hooks)\n"
+    (QSM, QSM + "#if DK_BAM\n      if (BAM_SV(i)) { s.btau[i] = act - BAM_KD * s.qvel[i]; s.bext[i] = c_damp[i] * s.qvel[i] - act; }  // (bam_hooks)\n"
      "      if (rec) { __stcs(rec + OFF_BAM + 1 + 2 * NV + i, act); __stcs(rec + OFF_BAM + 1 + 3 * NV + i, bcur); }\n"
      "#endif\n", 1),
     ("      float act = 0.f;\n",
@@ -341,8 +341,8 @@ ADJOINT = (
      "  for (int i = lane; i < NV - 6; i += 32) s.ubar[i] = 0.f;\n"
      "#if DK_BAM\n"
      "  for (int i = lane; i < NV; i += 32) {  // the cotangent of the step's state output (zero without it)\n"
-     "    s.btb[i] = gbam_out && i >= 6 ? gbam_out[(size_t)w * BAM_STRIDE + i] : 0.f;\n"
-     "    s.beb[i] = gbam_out && i >= 6 ? gbam_out[(size_t)w * BAM_STRIDE + NV + i] : 0.f;\n"
+     "    s.btb[i] = gbam_out && BAM_SV(i) ? gbam_out[(size_t)w * BAM_STRIDE + i] : 0.f;\n"
+     "    s.beb[i] = gbam_out && BAM_SV(i) ? gbam_out[(size_t)w * BAM_STRIDE + NV + i] : 0.f;\n"
      "    s.bD[i] = 0.f; s.bDb[i] = 0.f; s.bsg[i] = 0.f;\n"
      "  }\n"
      "  if (lane == 0) {\n"
@@ -357,8 +357,8 @@ ADJOINT = (
      "#if DK_BAM\n"
      "  __syncwarp();\n"
      "  for (int i = lane; i < NV; i += 32) {\n"
-     "    gbam_in[(size_t)w * BAM_STRIDE + i] = i >= 6 ? s.btb[i] : 0.f;\n"
-     "    gbam_in[(size_t)w * BAM_STRIDE + NV + i] = i >= 6 ? s.beb[i] : 0.f;\n"
+     "    gbam_in[(size_t)w * BAM_STRIDE + i] = BAM_SV(i) ? s.btb[i] : 0.f;\n"
+     "    gbam_in[(size_t)w * BAM_STRIDE + NV + i] = BAM_SV(i) ? s.beb[i] : 0.f;\n"
      "  }\n"
      "  if (lane == 0) { gbam_in[(size_t)w * BAM_STRIDE + 2 * NV] = s.bgvin; gbam_in[(size_t)w * BAM_STRIDE + 2 * NV + 1] = s.bgdrop; }\n"
      "#endif\n", 1),
@@ -539,6 +539,47 @@ FFI_ADJ = (
 )
 
 
+PJ_FWD_OLD = ("          const float bk = BAM_KD * s.qvel[i];\n"
+              "          act = fminf(fmaxf(act, bk - BAM_ILIM), bk + BAM_ILIM);\n"
+              "          bcur = act <= bk - BAM_ILIM || act >= bk + BAM_ILIM ? 1.f : 0.f;\n")
+PJ_FWD_NEW = ("          const float bk = BAM_KD * s.qvel[i];\n"
+              "          if (c_bam_lim[i]) {  // per joint (BAM_PER_JOINT): 1 the phase-current window, 2 the supply-current window\n"
+              "            float blo = bk - BAM_ILIM, bhi = bk + BAM_ILIM;\n"
+              "            if (c_bam_lim[i] == 2) {  // |duty| I <= I_max: 0.5 KD v +- sqrt((0.5 KD v)^2 + sc KD vin_nom I_max)\n"
+              "              const float bc = 0.5f * bk, br = sqrtf(bc * bc + bsc * BAM_ILIM);\n"
+              "              blo = bc - br; bhi = bc + br;\n"
+              "            }\n"
+              "            act = fminf(fmaxf(act, blo), bhi);\n"
+              "            bcur = act <= blo || act >= bhi ? 1.f : 0.f;\n"
+              "          }\n")
+PJ_ADJ = (
+    ("    s.Pv[i] += c_kv[i] * lt - (cu ? BAM_KD * phi : 0.f);\n",
+     "    float bwv = BAM_KD, bws = 0.f;  // the current window's slopes in v and in the scale (BAM_PER_JOINT)\n"
+     "    if (cu && c_bam_lim[i] == 2) {  // the supply-current window: d/dv, d/dsc of 0.5 KD v +- sqrt((0.5 KD v)^2 + sc ilim)\n"
+     "      const float bc = 0.5f * (BAM_KD * s.v[i]), br = sqrtf(bc * bc + s.bsc * BAM_ILIM);\n"
+     "      const float sg = s.bact[i] > bc ? 1.f : -1.f;  // (the bound the force is at)\n"
+     "      bwv = 0.5f * BAM_KD * (1.f + sg * bc / br); bws = sg * 0.5f * BAM_ILIM / br;\n"
+     "    }\n"
+     "    s.Pv[i] += c_kv[i] * lt - (cu ? bwv * phi : 0.f);\n", 1),
+    ("    bscb += cu ? 0.f : (cl ? s.bact[i] : s.bact[i] + c_kv[i] * s.v[i]) / s.bsc * phi;\n",
+     "    bscb += cu ? bws * phi : (cl ? s.bact[i] : s.bact[i] + c_kv[i] * s.v[i]) / s.bsc * phi;\n", 1),
+)
+PJ_BUDGET_D = (("__device__ __forceinline__ void bam_budget_d(float tm, float te, float v, float* dt, float* de, float* dv) {\n",
+                "__device__ __forceinline__ void bam_budget_d_j(int i, float tm, float te, float v, float* dt, float* de, float* dv) {\n", 1),)
+
+
+def per_joint(src, bam, budget_d, adj=PJ_ADJ):
+    """src (the BAM-hooked engine text, before the device header) with the per-joint edits when bam is a bound
+    per-joint Bam (actuators.bam.bind), and the budget's derivatives text to insert (budget_d, indexed by the dof i
+    in scope where per joint); (src, budget_d) unchanged for the uniform Bam. adj: the adjoint's edits (the forest
+    engine's read the gain accessors, forest_engine.bam_hooks.PJ_ADJ)."""
+    if bam.dofs is None:
+        return src, budget_d
+    src = _apply(_apply(src, ((PJ_FWD_OLD, PJ_FWD_NEW, 1),), "per-joint forward"), adj, "per-joint adjoint")
+    budget_d = _apply(budget_d, PJ_BUDGET_D, "per-joint budget derivatives")
+    return src, budget_d + "#define bam_budget_d(tm, te, v, dt, de, dv) bam_budget_d_j(i, tm, te, v, dt, de, dv)\n"
+
+
 def _apply(src, hooks, what):
     for old, new, count in hooks:
         n = src.count(old)
@@ -569,7 +610,15 @@ def engine(src, bam, nv):
     if "chol_tree_factor(" in src:
         src = _apply(src, (("  tri_mul_llt(s.L, s.beb, s.bw1, s.bw2, lane);\n",
                             "  tri_mul_rtr(s.L, s.beb, s.bw1, s.bw2, lane);  // (DK_TREE_CHOL: L_Q is R)\n", 1),), "tree_chol")
-    return src.replace("struct Sim {\n", B.device_header(bam) + BUDGET_D + ADJ_GUARDS + "struct Sim {\n", 1)
+    src, budget_d = per_joint(src, bam, BUDGET_D)
+    return src.replace("struct Sim {\n", B.device_header(bam, nv) + servo_range(nv - 6) + budget_d + ADJ_GUARDS
+                       + "struct Sim {\n", 1)
+
+
+def servo_range(nu):
+    """The servo dofs' range [6, BAM_S1) (extra unactuated free bodies after them: no BAM state, friction or force)."""
+    return (f"#define BAM_S1 {6 + int(nu)}  // the servo dofs: [6, BAM_S1) (bam_hooks)\n"
+            "#define BAM_SV(i) ((i) >= 6 && (i) < BAM_S1)\n")
 
 
 def host(text):

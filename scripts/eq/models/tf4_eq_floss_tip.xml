@@ -1,0 +1,40 @@
+<!-- TF4: a coupled finger (two hinges, joint equality f2 = f1) with dof frictionloss on both joints, its tip capsule
+     paired with the floor, on a palm with a vertical slide and a hinge (the floating-base-like inputs). At the
+     corpus' speeds both frictionloss rows sit on their linear pieces while the tip touches the floor: the
+     regression state of the Inspire hand's coupled ring finger (frictionloss rows next to an equality row with a
+     distal contact). Checked against MuJoCo Warp's own differences (scripts/eq/mjw_fd_check.py). -->
+<mujoco model="eq_tf4_eq_floss_tip">
+  <option timestep="0.002" integrator="implicitfast" iterations="50"/>
+  <default>
+    <joint damping="0.01" armature="0.001"/>
+    <geom contype="0" conaffinity="0" density="800"/>
+  </default>
+  <worldbody>
+    <geom name="floor" type="plane" size="2 2 0.1"/>
+    <body name="palm" pos="0 0 0.16">
+      <joint name="pz" type="slide" axis="0 0 1" damping="0.2"/>
+      <joint name="py" axis="0 1 0"/>
+      <geom name="palm" type="box" size="0.04 0.03 0.01"/>
+      <body name="f1" pos="0.04 0 0">
+        <joint name="f1" axis="0 1 0" frictionloss="0.1" range="-1.5 1.5" limited="false"/>
+        <geom type="capsule" fromto="0 0 0 0.05 0 0" size="0.008"/>
+        <body name="f2" pos="0.05 0 0">
+          <joint name="f2" axis="0 1 0" frictionloss="0.1"/>
+          <geom name="tip" type="capsule" fromto="0 0 0 0.04 0 0" size="0.007"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <contact>
+    <pair geom1="floor" geom2="tip" condim="3" friction="0.8 0.8 0.005"/>
+    <pair geom1="floor" geom2="palm" condim="3" friction="0.8 0.8 0.005"/>
+  </contact>
+  <equality>
+    <joint joint1="f2" joint2="f1" polycoef="0 1 0 0 0"/>
+  </equality>
+  <actuator>
+    <motor joint="pz" ctrlrange="-2 0.5"/>
+    <motor joint="py" ctrlrange="-0.5 0.5"/>
+    <motor joint="f1" ctrlrange="-0.3 0.3"/>
+  </actuator>
+</mujoco>

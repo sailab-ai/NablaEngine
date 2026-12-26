@@ -21,8 +21,9 @@ def _area(lo, hi):
 def bvh(tris, sah=True):
     """(node bounds (n, 6) lo / hi, node ints (n, 2), triangle order): ints (left, right) for an inner node, (-(first) - 1,
     count) for a leaf over tris[order[first:first + count]]; node 0 is the root. sah: a binned surface-area heuristic
-    split (SAH_BINS bins on the longest centroid axis), else the median."""
-    # Root at depth zero, one pending sibling per level plus the current node.
+    split (SAH_BINS bins on the longest centroid axis), else the median. Depth at most 31 (raycore's 32-entry traversal
+    stack): an SAH split whose larger child could not fit under median splits takes the median instead (raises above
+    LEAF << 31 triangles); trees that were within the depth before are unchanged bitwise."""
     max_depth = 31
     if len(tris) > LEAF << max_depth:
         raise ValueError("Mesh exceeds the 32-entry traversal stack capacity")
@@ -61,7 +62,6 @@ def bvh(tris, sah=True):
                 if ln[k] and rn[k + 1]:
                     cost[k] = _area(llo[k], lhi[k]) * ln[k] + _area(rlo[k + 1], rhi[k + 1]) * rn[k + 1]
             k = int(np.argmin(cost))
-            # Each child must still fit if all subsequent splits are medians.
             capacity = LEAF << (max_depth - depth - 1)
             if np.isfinite(cost[k]) and max(ln[k], rn[k + 1]) <= capacity:
                 left = b <= k

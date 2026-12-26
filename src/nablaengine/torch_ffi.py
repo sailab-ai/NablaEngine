@@ -15,7 +15,7 @@ CLAMP_SOFT, GRAD_DECAY = 0.2, 1.0
 DIAG = ("fwd_calls", "fwd_worlds", "fwd_unsupported_worlds", "fwd_iteration_limit_worlds", "tape_records",
         "refact_records", "nonconv_records", "singular_records", "bwd_calls", "bwd_rows", "nonfinite_rows",
         "nonfinite_qpos_rows", "nonfinite_qvel_rows", "nonfinite_ctrl_rows", "nonfinite_cotangent_rows",
-        "replay_mismatch_worlds", "fwd_contact_overflow_worlds", "fwd_row_overflow_worlds")
+        "replay_mismatch_worlds", "fwd_contact_overflow_worlds", "fwd_row_overflow_worlds", "fwd_nonfinite_worlds")
 OVERFLOW_CONTACTS, OVERFLOW_ROWS = 4, 16
 _OVERFLOW_WARN = [os.environ.get("DK_OVERFLOW_WARN", "0") not in ("", "0")]
 NONFINITE_QPOS, NONFINITE_QVEL, NONFINITE_CTRL, NONFINITE_COT, NONFINITE_SHIFT = 1, 2, 4, 8, 16
@@ -61,9 +61,10 @@ __device__ __forceinline__ bool all_finite(const float* x, int n) {
   return ok;
 }
 __global__ void k_tdiag_fwd(unsigned long long* d, int nw, int nsub, int iterations, const int* info,
-                            const float* tape) {
-  unsigned unsup = 0, lim = 0, refact = 0, nonconv = 0, sing = 0, ocon = 0, orow = 0;
+                            const float* tape, const float* qo, const float* vo) {
+  unsigned unsup = 0, lim = 0, refact = 0, nonconv = 0, sing = 0, ocon = 0, orow = 0, nonfin = 0;
   for (int w = blockIdx.x * blockDim.x + threadIdx.x; w < nw; w += gridDim.x * blockDim.x) {
+    if (qo && vo) nonfin += !(all_finite(qo + (size_t)w * NQ, NQ) && all_finite(vo + (size_t)w * NV, NV));
     unsup += info[4 * w + 3] != 0;
     ocon += (info[4 * w + 3] & OVERFLOW_CONTACTS) != 0; orow += (info[4 * w + 3] & OVERFLOW_ROWS) != 0;
     lim += info[4 * w] >= iterations;
@@ -77,6 +78,7 @@ __global__ void k_tdiag_fwd(unsigned long long* d, int nw, int nsub, int iterati
   diag_add(d, D_REFACT_RECORDS, refact); diag_add(d, D_NONCONV_RECORDS, nonconv);
   diag_add(d, D_SINGULAR_RECORDS, sing);
   diag_add(d, D_FWD_CONTACT_OVERFLOW_WORLDS, ocon); diag_add(d, D_FWD_ROW_OVERFLOW_WORLDS, orow);
+  diag_add(d, D_FWD_NONFINITE_WORLDS, nonfin);
   if (blockIdx.x == 0 && threadIdx.x == 0) {
     atomicAdd(&d[D_FWD_CALLS], 1ull); atomicAdd(&d[D_FWD_WORLDS], (unsigned long long)nw);
     if (tape) atomicAdd(&d[D_TAPE_RECORDS], (unsigned long long)nw * nsub);
@@ -106,8 +108,8 @@ __global__ void k_tdiag_bwd(unsigned long long* d, int nw, const float* gq, cons
 unsigned diag_grid(long long nw) { long long g = (nw + 255) / 256; return (unsigned)(g < 1 ? 1 : g > 160 ? 160 : g); }
 }  // namespace
 extern "C" int dk_torch_diag_fwd(cudaStream_t st, unsigned long long* d, int nw, int nsub, int iterations,
-                                 const int* info, const float* tape) {
-  k_tdiag_fwd<<<diag_grid(nw), 256, 0, st>>>(d, nw, nsub, iterations, info, tape);
+                                 const int* info, const float* tape, const float* qo, const float* vo) {
+  k_tdiag_fwd<<<diag_grid(nw), 256, 0, st>>>(d, nw, nsub, iterations, info, tape, qo, vo);
   return (int)cudaGetLastError();
 }
 extern "C" int dk_torch_diag_bwd(cudaStream_t st, unsigned long long* d, int nw, const float* gq, const float* gv,
@@ -160,7 +162,7 @@ def sources_sha256():
 def build(arch, model_dir=None, model=None, foot_pairs=None, set_current=True, terrain=None, com_body=None,
           params=None, max_contacts=None, max_rows=None, motor_limits=None, contact_forces=False, actuator=None,
           contact_surrogate=False, foot_wrench=None, contact_frame=False, contact_grad=False, noslip_pairs=None,
-          foot_normal=False, capacity_diag=False):
+          foot_normal=False, capacity_diag=False, rollout=False):
     """Generate and compile the library for the model and architecture arch (sm_XY) and write its artifact into the
     cache directory: the library libdk_g1_torch_<arch>_<key>.so (the CUDA runtime linked statically), the packed model
     constants (.npy) and the model facts (.json); returns the .json's path. Needs mujoco 3.17 and nvcc (CUDA 12.x), no
@@ -174,7 +176,8 @@ def build(arch, model_dir=None, model=None, foot_pairs=None, set_current=True, t
     current; "substeps", foot_wrench, contact_frame as jax_ffi.init). contact_surrogate: the backward's contact-gradient
     surrogates (as jax_ffi.init; never made current). contact_grad: the contact output's VJP (as jax_ffi.init; never
     made current). foot_normal: the foot / toe-weight contact words (as jax_ffi.init; never made current).
-    capacity_diag: the forward info's capacity counts, info (B, 6) (as jax_ffi.init; never made current)."""
+    capacity_diag: the forward info's capacity counts, info (B, 6) (as jax_ffi.init; never made current). rollout: the
+    forward-only rollout entry rollout() (as jax_ffi.init; never made current)."""
     import nablaengine
     from nablaengine import jax_ffi
     from nablaengine import actuators
@@ -183,12 +186,23 @@ def build(arch, model_dir=None, model=None, foot_pairs=None, set_current=True, t
     motor = act.motor if act is not None else None
     if params or act is not None:
         set_current = False
-    from nablaengine import engines
+    from nablaengine import compat, engines
     m, fp, com = jax_ffi._model(model_dir, model, foot_pairs, com_body)
+    from nablaengine.forest_engine import diagexact as _diagexact
+    m = _diagexact.model_with_flag(m, params)
+    from nablaengine.forest_engine import mimic as _mimic
+    m = _mimic.model_with_mimic(m, params)
+    if _mimic.enabled(m):
+        _mimic.check_build(m, terrain, None, contact_surrogate, contact_grad, rollout)
     E = engines.modules(m)
     actuators.check_engine(act, E.forest, "torch_ffi.build")
-    actuators.check_bam_build(act, "torch_ffi.build", terrain, params,
-                              contact_forces or foot_wrench not in (None, False) or contact_frame)
+    compat.check(compat.features(m, interface="torch", backend="cuda", forest=E.forest, foot_pairs=fp, terrain=terrain,
+                                 params=params, actuator=act, contact_forces=contact_forces, foot_wrench=foot_wrench,
+                                 contact_frame=contact_frame, foot_normal=foot_normal, contact_grad=contact_grad,
+                                 contact_surrogate=contact_surrogate, noslip_pairs=noslip_pairs,
+                                 capacity_diag=capacity_diag, rollout=rollout),
+                 "torch_ffi.build")
+    act = actuators.bind(act, m)
     m = actuators.prepare_model(act, m)
     bam = act.bam if act is not None else None
     g1_kin, g1_step, g1_tape = E.kinematics, E.step, E.tape
@@ -203,7 +217,7 @@ def build(arch, model_dir=None, model=None, foot_pairs=None, set_current=True, t
     if cspec is not None:
         contact_forces = cspec
         set_current = False
-    if contact_surrogate or contact_grad or capacity_diag:
+    if contact_surrogate or contact_grad or capacity_diag or rollout:
         set_current = False
     nsp = jax_ffi._noslip_pairs(m, fp, noslip_pairs)
     if nsp is not None:
@@ -213,7 +227,8 @@ def build(arch, model_dir=None, model=None, foot_pairs=None, set_current=True, t
                               **({"surrogate": True} if contact_surrogate else {}),
                               **({"contact_grad": True} if contact_grad else {}),
                               **({"noslip_pairs": nsp} if nsp is not None else {}),
-                              **({"capacity_diag": True} if capacity_diag else {}))
+                              **({"capacity_diag": True} if capacity_diag else {}),
+                              **({"rollout": True} if rollout else {}))
     if terrain is not None:
         from nablaengine import terrain as _terrain
         set_current = False
@@ -221,18 +236,17 @@ def build(arch, model_dir=None, model=None, foot_pairs=None, set_current=True, t
     units = {k: v for k, v in plan["units"].items() if k != "dk_ffi.cu"}
     defines = {k: v for k, v in plan["defines"].items() if k in units}
     unit_arch = {k: v for k, v in (plan["unit_arch"] or {}).items() if k in units}
-    rec = g1_tape.rec_words(m, mc, g1_tape.kind(terrain), mr_in, **({"motor": True} if motor is not None else {}))
-    if bam is not None:
-        rec += jax_ffi._bam_tape_words(m)
-    rec += jax_ffi._gain_tape_words(m, params)
+    from nablaengine import features
+    lay = features.layout(m, terrain=terrain, params=params, bam=bam, motor=motor, max_contacts=mc_in, max_rows=mr_in,
+                          contact_forces=contact_forces, capacity_diag=capacity_diag, foot_pairs=fp)
+    rec = lay.rec_words
     units["dk_torch.cu"], defines["dk_torch.cu"] = _torch_unit(m, rec), []
     if capacity_diag:
         from nablaengine._optional import FOREST, load as _load
         _capd = _load("nablaengine.forest_engine", FOREST, "capacity_diag")
         units["dk_torch.cu"] = _capd.torch_unit(units["dk_torch.cu"])
-    nov = terrain.velocity_words() + terrain.material_words() if terrain is not None else 0
-    if params or nov:
-        gw = m.nu + (params.width(m.nv) + 1 if params else 0) + nov
+    if lay.gu_words != m.nu:
+        gw = lay.gu_words
         units["dk_torch.cu"] = units["dk_torch.cu"].replace("all_finite(gu + (size_t)w * NU, NU)",
                                                             f"all_finite(gu + (size_t)w * {gw}, {gw})")
     if unit_arch:
@@ -249,12 +263,11 @@ def build(arch, model_dir=None, model=None, foot_pairs=None, set_current=True, t
     stem = path.with_suffix("")
     np.save(stem.with_suffix(".npy"), consts)
     meta = dict(artifact_version=ARTIFACT_VERSION, engine=E.name, adj_stage=jax_ffi.adj_stage(E, m),
-                com_layout=jax_ffi.com_layout(m, terrain, params), com_body=com, library=path.name, consts=stem.with_suffix(".npy").name, key=key,
+                com_layout=lay.com(), gu_layout=lay.gu(), com_body=com, library=path.name, consts=stem.with_suffix(".npy").name, key=key,
                 arch=arch, version=nablaengine.__version__, sources_sha256=sources_sha256(),
                 terrain=terrain.key() if terrain is not None else None,
                 terrain_geoms=tgeoms if terrain is not None else None,
-                com_words=(((g1_step.com_words(m) if E.forest else 3) + (terrain.com_words() - 3 if terrain is not None else 0))
-                           + params.width(m.nv)),
+                com_words=lay.com_words,
                 params=params.key() if params else None, param_words=params.width(m.nv) if params else 0,
                 obj_vel_words=terrain.velocity_words() if terrain is not None else 0,
                 obj_mat_words=terrain.material_words() if terrain is not None else 0,
@@ -265,17 +278,23 @@ def build(arch, model_dir=None, model=None, foot_pairs=None, set_current=True, t
                 tree_chol_mode=os.environ.get("DK_TREE_CHOL") or "0",
                 forest_tree_chol_mode=os.environ.get("DK_FOREST_TREE_CHOL") or "0",
                 con_words=jax_ffi.con_words(m, contact_forces), contact_forces=jax_ffi.contact_info(m, cspec),
+                contact_ids=jax_ffi.contact_ids_info(m, fp, terrain, params),
                 contact_surrogate=bool(contact_surrogate), contact_grad=bool(contact_grad), noslip_pairs=list(nsp) if nsp is not None else None,
                 capacity_diag=bool(capacity_diag), info_words=6 if capacity_diag else 4,
+                **({"rollout": True} if rollout else {}),
                 consts_sha256=hashlib.sha256(consts.tobytes()).hexdigest(), rec_words=rec,
                 nq=m.nq, nv=m.nv, nu=m.nu, nbody=m.nbody,
                 maxcon=mc, nefc=nefc, elliptic=bool(int(m.opt.cone) == 1),
                 off_flags=int(g1_tape.layout(m)["flags"][0]), forward_unit=plan["forward_unit"],
+                tolerance=float(np.float32(m.opt.tolerance)), opt_iterations=int(m.opt.iterations),
                 variants=[list(v) for v in VARIANTS], kinematics_error=kin_error, timestep=float(m.opt.timestep),
                 foot_pairs=[int(p) for p in fp], arch_flags=plan["arch_flags"],
                 forward_defines=plan["forward_defines"], built=built,
                 forward="fused" if "-DDK_SPLIT=0" in plan["forward_defines"] else "split",
                 forest_fused_mode=(os.environ.get("DK_FOREST_FUSED") or "0").strip(),
+                **({"forest_split_cap": (os.environ.get("DK_FOREST_SPLIT_CAP") or "").strip()}
+                   if (os.environ.get("DK_FOREST_SPLIT_CAP") or "").strip() else {}),
+                **jax_ffi._split_cap_info(plan["forward_defines"]),
                 default_model=model_dir is None and model is None)
     js = stem.with_suffix(".json")
     js.write_text(json.dumps(meta, indent=1) + "\n")
@@ -315,6 +334,9 @@ def _stale(js, arch):
         raise _err(f"$DK_FOREST_FUSED={fused!r}: 0 or 1")
     if meta.get("forest_fused_mode", "0") != fused:
         return f"built with DK_FOREST_FUSED={meta.get('forest_fused_mode', '0')}, the environment has another value"
+    if meta.get("forest_split_cap", "") != (os.environ.get("DK_FOREST_SPLIT_CAP") or "").strip():
+        return (f"built with DK_FOREST_SPLIT_CAP={meta.get('forest_split_cap', '')!r}, the environment has another "
+                "value")
     if meta.get("forest_tree_chol_mode", "0") != (os.environ.get("DK_FOREST_TREE_CHOL") or "0"):
         return (f"built with DK_FOREST_TREE_CHOL={meta.get('forest_tree_chol_mode', '0')}, the environment has another "
                 "value")
@@ -324,7 +346,7 @@ def _stale(js, arch):
 def init(device=None, artifact=None, model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=None,
          params=None, max_contacts=None, max_rows=None, motor_limits=None, contact_forces=False, actuator=None,
          contact_surrogate=False, foot_wrench=None, contact_frame=False, contact_grad=False, noslip_pairs=None,
-         foot_normal=False, capacity_diag=False):
+         foot_normal=False, capacity_diag=False, rollout=False):
     """Load the library and upload the model constants to device (default torch's current CUDA device); idempotent
     per device, one library per process. The library comes from an artifact (build()): artifact (a .json path),
     else $DK_TORCH_ARTIFACT, else the cache's current artifact for the GPU's architecture. Loading an artifact needs
@@ -344,19 +366,20 @@ def init(device=None, artifact=None, model_dir=None, model=None, foot_pairs=None
     (as jax_ffi.init; step / backward cone_mu=, impulse_clip=). contact_grad: the contact output's VJP (as
     jax_ffi.init: step(contacts=True) returns a differentiable contact output, backward(g_contacts=)). foot_normal:
     the foot / toe-weight contact words and contact_table()'s foot_normal (as jax_ffi.init). capacity_diag: the forward
-    info's capacity counts, info (B, 6) (as jax_ffi.init; capacity_counts())."""
+    info's capacity counts, info (B, 6) (as jax_ffi.init; capacity_counts()). rollout: the forward-only rollout entry
+    rollout() (as jax_ffi.init)."""
     import torch
     dev = _device_index(device)
     with _LOCK:
         if not _STATE:
             _load(torch, dev, artifact, model_dir, model, foot_pairs, terrain, com_body, params, max_contacts, max_rows,
                   motor_limits, contact_forces, actuator, contact_surrogate, foot_wrench, contact_frame, contact_grad, noslip_pairs,
-                  foot_normal, capacity_diag)
+                  foot_normal, capacity_diag, rollout)
         elif (artifact is not None or model_dir is not None or model is not None or terrain is not None
               or params is not None or max_contacts is not None or max_rows is not None
               or motor_limits is not None or actuator is not None or contact_forces or contact_surrogate
               or foot_wrench not in (None, False) or contact_frame or contact_grad
-              or noslip_pairs is not None or foot_normal or capacity_diag):
+              or noslip_pairs is not None or foot_normal or capacity_diag or rollout):
             raise _err("init(artifact / model ...) after the library is loaded: one library per process", RuntimeError)
         cc = torch.cuda.get_device_capability(dev)
         if f"sm_{cc[0]}{cc[1]}" != _STATE["info"]["arch"]:
@@ -370,19 +393,20 @@ def init(device=None, artifact=None, model_dir=None, model=None, foot_pairs=None
 def _load(torch, dev, artifact, model_dir, model, foot_pairs, terrain=None, com_body=None, params=None,
           max_contacts=None, max_rows=None, motor_limits=None, contact_forces=False, actuator=None,
           contact_surrogate=False, foot_wrench=None, contact_frame=False, contact_grad=False, noslip_pairs=None,
-          foot_normal=False, capacity_diag=False):
+          foot_normal=False, capacity_diag=False, rollout=False):
     cc = torch.cuda.get_device_capability(dev)
     arch = os.environ.get("DK_ARCH") or f"sm_{cc[0]}{cc[1]}"
     if (model_dir is not None or model is not None or terrain is not None or params or max_contacts is not None
             or max_rows is not None or motor_limits is not None or actuator is not None or contact_forces
             or contact_surrogate or foot_wrench not in (None, False) or contact_frame or contact_grad
-            or noslip_pairs is not None or foot_normal or capacity_diag):
+            or noslip_pairs is not None or foot_normal or capacity_diag or rollout):
         js = build(arch, model_dir, model, foot_pairs, set_current=False, terrain=terrain, com_body=com_body,
                    params=params, max_contacts=max_contacts, max_rows=max_rows, motor_limits=motor_limits,
                    contact_forces=contact_forces, actuator=actuator, contact_surrogate=contact_surrogate,
                    foot_wrench=foot_wrench, contact_frame=contact_frame, contact_grad=contact_grad,
                    noslip_pairs=noslip_pairs, **({"foot_normal": True} if foot_normal else {}),
-                   **({"capacity_diag": True} if capacity_diag else {}))
+                   **({"capacity_diag": True} if capacity_diag else {}),
+                   **({"rollout": True} if rollout else {}))
     else:
         js = _artifact_path(arch, artifact)
         why = _stale(js, arch)
@@ -533,6 +557,11 @@ def _bind(lib, info):
                kin=getattr(lib, f"{fwd}_kinematics"), kin_vjp=getattr(lib, f"{fwd}_kinematics_vjp"))
     fns["forward"].argtypes = [vp, i32] + [vp] * 6 + [i32, i32] + [vp] * (9 if info.get("act_words") else 7)
     fns["work_bytes"].argtypes, fns["work_bytes"].restype = [i32], ctypes.c_longlong
+    if info.get("rollout"):
+        fns["rollout"] = getattr(lib, f"{fwd}_rollout")
+        fns["rollout"].argtypes = [vp, i32, i32] + [vp] * 6 + [i32, i32] + [vp] * 5
+        fns["rollout_work_bytes"] = getattr(lib, f"{fwd}_rollout_work_bytes")
+        fns["rollout_work_bytes"].argtypes, fns["rollout_work_bytes"].restype = [i32], ctypes.c_longlong
     fns["kin"].argtypes = [vp, i32] + [vp] * 8
     fns["kin_vjp"].argtypes = [vp, i32] + [vp] * 12
     fns["adjoint"] = {}
@@ -565,7 +594,7 @@ def _bind(lib, info):
         fns["terrain_rays"].argtypes = [vp, i32, vp, vp, f32, vp, vp]
     for name in ("dk_torch_diag_fwd", "dk_torch_diag_bwd"):
         fns[name] = getattr(lib, name)
-    fns["dk_torch_diag_fwd"].argtypes = [vp, vp, i32, i32, i32, vp, vp]
+    fns["dk_torch_diag_fwd"].argtypes = [vp, vp, i32, i32, i32, vp, vp, vp, vp]
     fns["dk_torch_diag_bwd"].argtypes = [vp, vp, i32] + [vp] * 6
     return fns
 
@@ -724,6 +753,10 @@ def contact_table(con, substeps=None):
     out = _cf.decode(con, _STATE["info"], substeps, _STATE.get("terrain_sand"))
     out["pair"] = out["pair"].to(torch.int32)
     out["valid"] = out["pair"] >= 0
+    ci = _STATE["info"].get("contact_ids")
+    if ci:
+        from nablaengine import contact_ids
+        contact_ids.annotate(out, np.asarray(ci["pairs"], np.int64).reshape(-1, 6), ci["npair"])
     return out
 
 
@@ -753,14 +786,16 @@ def _forward_impl(qpos, qvel, warm, ctrl, friction, com, iterations, substeps, t
         _check(name, x, shape, dev)
     aw = int(_STATE["info"].get("act_words", 0))
     if aw and act is None:
-        raise _err(f"this build has the BAM servo model: pass its state act= (B, {aw}) float32 "
-                   "(nablaengine.actuators.bam.initial_state; docs/actuators.md)", ValueError)
+        raise _err(f"this build has an actuator state (BAM, activation states): pass its state act= (B, {aw}) "
+                   "float32 (BAM: nablaengine.actuators.bam.initial_state, docs/actuators.md; activation states: "
+                   "MuJoCo's act)", ValueError)
     if not aw and act is not None:
-        raise _err("act= is the state of a stateful actuator model (actuator='bam'); this build has none", ValueError)
+        raise _err("act= is the state of a stateful actuator model (actuator='bam', or a model with activation "
+                   "dynamics); this build has none", ValueError)
     if aw:
         _check("act", act, (B, aw), dev)
         if kinematics:
-            raise _err("kinematics=True is not available with the BAM servo model yet", ValueError)
+            raise _err("kinematics=True is not available with an actuator state (BAM, activation states) yet", ValueError)
     if substeps < 1 or substeps > 32 or iterations < 0:
         raise _err("substeps in 1..32 and iterations >= 0", ValueError)
     kw = dict(dtype=torch.float32, device=qpos.device)
@@ -783,7 +818,7 @@ def _forward_impl(qpos, qvel, warm, ctrl, friction, com, iterations, substeps, t
     if kinematics:
         _rc(fns["kin"](st, B, _ptr(q1), _ptr(v1), _ptr(com), *map(_ptr, kin)), "the kinematics launch")
     if _DIAG_ON[0]:
-        _diag_forward(dev, st, info, tp if tape else None, iterations, substeps)
+        _diag_forward(dev, st, info, tp if tape else None, iterations, substeps, q1, v1)
     return [q1, v1, w1, info, tp] + kin + oact
 
 
@@ -812,17 +847,18 @@ def _backward_impl(tape, friction, com, g_qpos, g_qvel, ctrl, kin_state, kin_cot
     aw = int(_STATE["info"].get("act_words", 0))
     if aw:
         if act is None:
-            raise _err(f"this build has the BAM servo model: backward needs the step's input state act= (B, {aw})",
+            raise _err(f"this build has an actuator state (BAM, activation states): backward needs the step's input "
+                       f"state act= (B, {aw})",
                        ValueError)
         if v[0] == 2 or kin_state:
-            raise _err("the BAM servo model's adjoint: clamp_kv 0 or 1 (the same there: its servo force has no kv), "
-                       "no kinematics outputs", ValueError)
+            raise _err("the adjoint of a build with an actuator state (BAM, activation states): clamp_kv 0 or 1 "
+                       "(the same for BAM, whose servo force has no kv), no kinematics outputs", ValueError)
         if g_act is None:
             g_act = torch.zeros((B, aw), dtype=torch.float32, device=tape.device)
         _check("act", act, (B, aw), dev)
         _check("g_act", g_act, (B, aw), dev)
     elif act is not None or g_act is not None:
-        raise _err("act= / g_act= belong to a build with the BAM servo model", ValueError)
+        raise _err("act= / g_act= belong to a build with an actuator state (BAM, activation states)", ValueError)
     if (v[0] == 2) != (ctrl is not None):
         raise _err("clamp_kv=2 (the soft clamp) needs the step's ctrl; 0 and 1 take none", ValueError)
     sur = _STATE["info"].get("contact_surrogate")
@@ -998,9 +1034,9 @@ def _fake_sizes():
 
 
 
-def _diag_forward(dev, st, info, tape, iterations, substeps):
+def _diag_forward(dev, st, info, tape, iterations, substeps, qpos=None, qvel=None):
     _rc(_STATE["fns"]["dk_torch_diag_fwd"](st, _ptr(_DIAG[dev]), info.shape[0], substeps, iterations, _ptr(info),
-                                            _ptr(tape)), "the forward diagnostics launch")
+                                            _ptr(tape), _ptr(qpos), _ptr(qvel)), "the forward diagnostics launch")
 
 
 def _diag_backward(dev, st, gq, gv, gu, cq, cv, info):
@@ -1052,7 +1088,9 @@ def warn_overflow(d, where="nablaengine"):
         warnings.warn(f"{where}: {nc} world-steps exceeded the contact capacity ({maxcon} per world) and {nr} the "
                       f"constraint-row capacity ({nefc}); their extra contacts / rows were dropped, so those worlds miss "
                       f"support and friction forces (e.g. deep interpenetration; init(max_contacts=, max_rows=) raises "
-                      f"the capacities). See docs/api_torch.md, Diagnostics.", RuntimeWarning, stacklevel=3)
+                      f"the capacities; if init(capacity_diag=True)'s capacity_counts stay within them, an internal "
+                      f"buffer filled instead (a pair's contact sink, the candidate list), which they do not "
+                      f"change). See docs/api_torch.md, Diagnostics.", RuntimeWarning, stacklevel=3)
     return nc + nr
 
 
@@ -1142,7 +1180,8 @@ def _make_step_act_fn():
 
     class _StepAct(torch.autograd.Function):
         """A BAM build's step: (qpos, qvel, warm, ctrl, friction, com, act) -> (qpos', qvel', warm', act'),
-        differentiable in qpos, qvel, ctrl and act."""
+        differentiable in qpos, qvel, ctrl and act (and with per-world parameters in their com columns and the
+        friction input)."""
         @staticmethod
         def forward(ctx, qpos, qvel, warm, ctrl, friction, com, act, iterations, substeps, clamp_kv, normal,
                     grad_decay):
@@ -1164,7 +1203,14 @@ def _make_step_act_fn():
                                                    normal, 0.0, act, g_a1)
             if grad_decay != 1.0:
                 gq, gv, ga = gq * grad_decay, gv * grad_decay, ga * grad_decay
-            return gq, gv, None, gu, None, None, ga, None, None, None, None, None
+            gcom, gfr, nu = None, None, int(_STATE["info"]["nu"])
+            npw = int(_STATE["info"].get("param_words", 0))
+            if npw:
+                gcom = torch.zeros_like(com)
+                gcom[:, com.shape[1] - npw:] = gu[:, nu:nu + npw]
+                gfr = gu[:, nu + npw].contiguous()
+                gu = gu[:, :nu]
+            return gq, gv, None, gu, gfr, gcom, ga, None, None, None, None, None
 
     return _StepAct
 
@@ -1221,7 +1267,7 @@ def _last_con(x, substeps=SUBSTEPS):
     return con
 
 
-def step(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, substeps=SUBSTEPS, clamp_kv=CLAMP_KV,
+def step(qpos, qvel, warm, ctrl, friction, com, *, iterations=None, substeps=SUBSTEPS, clamp_kv=CLAMP_KV,
          normal=NORMAL, clamp_soft=None, grad_decay=GRAD_DECAY, kinematics=False, contacts=False, act=None,
          cone_mu=0.0, impulse_clip=None):
     """One control step: (qpos', qvel', warm'); kinematics=True: (qpos', qvel', warm', qpos_n, xpos, xquat, cvel,
@@ -1234,8 +1280,15 @@ def step(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, subste
     contacts]), differentiable in act too (clamp_kv 0 or 1, the same there; no kinematics outputs; docs/actuators.md).
     cone_mu, impulse_clip: the backward's contact-gradient surrogates (as jax_ffi.step; a contact_surrogate build).
     On a forest model the library's kinematics kernels do not cover (info["kinematics_error"]), kinematics=True
-    composes the step with nablaengine.dyn_query's kinematics of its output state (as jax_ffi.step)."""
+    composes the step with nablaengine.dyn_query's kinematics of its output state (as jax_ffi.step). The first step
+    of each (iterations, substeps, device) runs the convergence probe (check_convergence, nablaengine.convergence;
+    $DK_WARN_NONCONV=0: off). iterations: None (default) 10, "model" the model's opt.iterations, or a number (as
+    jax_ffi.step; a SolverSettingWarning once when the model's opt.iterations differs from the 10 used)."""
     import torch
+    if type(iterations) is not int:
+        iterations = _iterations(iterations, qpos, "step")
+    if (int(iterations), int(substeps), getattr(qpos, "device", None)) not in _PROBED:
+        _probe_convergence(qpos, int(iterations), int(substeps))
     if kinematics and act is None and _forest_kin(qpos) is not None and not _STATE["info"].get("act_words"):
         r = step(qpos, qvel, warm, ctrl, friction, com, iterations=iterations, substeps=substeps, clamp_kv=clamp_kv,
                  normal=normal, clamp_soft=clamp_soft, grad_decay=grad_decay, contacts=contacts, cone_mu=cone_mu,
@@ -1245,13 +1298,14 @@ def step(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, subste
         args = (qpos, qvel, warm, ctrl, friction, com, act)
         if torch.is_grad_enabled() and any(isinstance(x, torch.Tensor) and x.requires_grad for x in args):
             if kinematics or int(clamp_kv) not in (0, 1) or int(normal) not in (0, 1, 2, 3):
-                raise _err("the BAM servo model's step: clamp_kv 0 or 1, normal in 0..3, no kinematics outputs",
+                raise _err("the step of a build with an actuator state (BAM, activation states): clamp_kv 0 or 1, normal "
+                           "in 0..3, no kinematics outputs",
                            ValueError)
             gd = float(grad_decay)
             if not math.isfinite(gd):
                 raise _err(f"grad_decay must be finite, got {grad_decay}", ValueError)
             if act is None:
-                raise _err("this build has the BAM servo model: pass its state act=", ValueError)
+                raise _err("this build has an actuator state (BAM, activation states): pass its state act=", ValueError)
             r = _fn("step_act", _make_step_act_fn).apply(*args, int(iterations), int(substeps), int(clamp_kv),
                                                          int(normal), gd)
             return tuple(r) + ((_last_con(qpos, substeps),) if contacts else ())
@@ -1288,6 +1342,115 @@ def step(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, subste
     return tuple(r[:3]) + tuple(r[5:])
 
 
+_PROBED = set()
+
+
+def _convergence(qpos, qvel, warm, ctrl, friction, com, iterations, substeps, steps, act=None):
+    import torch
+    rw, off = int(_STATE["info"]["rec_words"]), int(_STATE["off_flags"])
+    flags, niter = [], []
+    with torch.no_grad():
+        for _ in range(int(steps)):
+            r = forward(qpos, qvel, warm, ctrl, friction, com, iterations=iterations, substeps=substeps, tape=True,
+                        act=act)
+            if act is not None:
+                qpos, qvel, warm, act, info, tp = r[0], r[1], r[2], r[3], r[4], r[-1]
+            else:
+                qpos, qvel, warm, info, tp = r[0], r[1], r[2], r[3], r[-1]
+            rec = tp.view(info.shape[0], substeps, rw)[:, :, off].contiguous()
+            flags.append(rec.view(torch.int32).cpu().numpy().view(np.uint32))
+            niter.append(info[:, 0].cpu().numpy())
+    return np.stack(flags), np.stack(niter)
+
+
+def check_convergence(qpos, qvel, warm, ctrl, friction, com, *, iterations=None, substeps=SUBSTEPS, steps=1,
+                      act=None, warn=True):
+    """The Newton solver's convergence on given states (synchronizes), as jax_ffi.check_convergence: steps forward
+    calls with the tape; returns nablaengine.convergence.summarize's dict plus exceeds, and warns
+    (NonConvergenceWarning) above the threshold when warn is set. The device counters count these calls."""
+    from nablaengine import convergence
+    iterations = _iterations(iterations, qpos, "check_convergence")
+    f, n = _convergence(qpos, qvel, warm, ctrl, friction, com, int(iterations), int(substeps), steps, act)
+    s = convergence.summarize(f, n, iterations)
+    s["exceeds"] = convergence.report(s, int(iterations), int(substeps), _STATE["info"].get("tolerance"),
+                                      "nablaengine.torch_ffi", "states", warn=warn, g1_class=_g1_class())
+    return s
+
+
+def _iterations(iterations, qpos, where):
+    if type(iterations) is int:
+        return iterations
+    import torch
+    from nablaengine import convergence
+    if isinstance(qpos, torch.Tensor) and qpos.is_cuda:
+        _ready(qpos)
+    mit = _STATE["info"].get("opt_iterations") if _STATE else None
+    if mit is None and _STATE and (iterations == convergence.MODEL or iterations is None):
+        try:
+            m = _probe_model()
+            mit = int(m.opt.iterations) if m is not None else None
+        except Exception:
+            mit = None
+    key = ("torch", _STATE["info"]["key"]) if _STATE else ("torch",)
+    return convergence.resolve_iterations(iterations, mit, f"nablaengine.torch_ffi.{where}", key=key, stacklevel=4)[0]
+
+
+def _g1_class():
+    try:
+        from nablaengine import engines
+        m = _probe_model()
+        return m is not None and engines.is_g1_class(m)
+    except Exception:
+        return False
+
+
+def _probe_model():
+    m = _STATE.get("m") or _STATE.get("probe_m")
+    if m is None and _STATE["info"].get("default_model"):
+        from nablaengine import jax_ffi
+        m = _STATE["probe_m"] = jax_ffi._model()[0]
+    return m
+
+
+def _probe_convergence(qpos, iterations, substeps):
+    key = (iterations, substeps, getattr(qpos, "device", None))
+    if key in _PROBED:
+        return
+    try:
+        import torch
+        from nablaengine import convergence
+        if not isinstance(qpos, torch.Tensor):
+            return
+        if not qpos.is_cuda or not convergence.enabled():
+            _PROBED.add(key)
+            return
+        if torch.cuda.is_current_stream_capturing() or torch.compiler.is_compiling():
+            return
+        _PROBED.add(key)
+        _ready(qpos)
+        info = _STATE["info"]
+        m = _probe_model()
+        if m is None or not convergence.first_time(("torch", info["key"], qpos.device.index, iterations, substeps)):
+            return
+        com = convergence.probe_com(info, m, _STATE.get("params"), info.get("foot_pairs", ()), info.get("com_body"))
+        if com is None:
+            return
+        q, v, u = convergence.probe_states(m)
+        B = q.shape[0]
+        t = lambda x: torch.as_tensor(x, dtype=torch.float32, device=qpos.device).contiguous()
+        prev = set_diagnostics(False)
+        try:
+            f, n = _convergence(t(q), t(v), t(np.zeros((B, m.nv))), t(u), t(np.ones(B)), t(com), iterations, substeps,
+                                convergence.PROBE_STEPS)
+        finally:
+            set_diagnostics(prev)
+        s = convergence.summarize(f, n, iterations)
+        convergence.report(s, iterations, substeps, info.get("tolerance", float(m.opt.tolerance)),
+                           "nablaengine.torch_ffi", stacklevel=4, g1_class=_g1_class())
+    except Exception:
+        return
+
+
 def kinematics(qpos, qvel, com):
     """Differentiable kinematics outputs of states (qpos, qvel, com): (qpos_n, xpos, xquat, cvel, subtree_com), as
     jax_ffi.kinematics (gradients for qpos and qvel, none for com); kinematics(q', v', com) of a step's output is
@@ -1310,7 +1473,10 @@ def forward(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, sub
     """One control step without autograd: (qpos', qvel', warm', info (B, info["info_words"]) int32[, contacts][, tape][, the
     kinematics outputs]), as jax_ffi.forward (contacts=True: as step's). act: a BAM build's state (B,
     info["act_words"]): (qpos', qvel', warm', act', info[, contacts][, tape]), as jax_ffi.forward. kinematics=True on a
-    model the library's kinematics kernels do not cover: dyn_query's kinematics of the output state (as step)."""
+    model the library's kinematics kernels do not cover: dyn_query's kinematics of the output state (as step).
+    iterations: also "model" (the model's opt.iterations)."""
+    if type(iterations) is not int:
+        iterations = _iterations(iterations, qpos, "forward")
     if kinematics and act is None and _forest_kin(qpos) is not None:
         import torch
         r = forward(qpos, qvel, warm, ctrl, friction, com, iterations=iterations, substeps=substeps, tape=tape,
@@ -1326,6 +1492,41 @@ def forward(qpos, qvel, warm, ctrl, friction, com, *, iterations=ITERATIONS, sub
     return (tuple(r[:4]) + ((_last_con(qpos, substeps),) if contacts else ()) + ((r[4],) if tape else ())
             + tuple(r[5:]))
 
+
+
+def rollout(qpos, qvel, warm, ctrl_seq, friction, com, *, iterations=None, substeps=SUBSTEPS, info=False):
+    """H control steps in one call, forward-only (a library built with init(rollout=True); as jax_ffi.rollout):
+    ctrl_seq (H, B, nu) -> (qpos (H, B, nq), qvel (H, B, nv), warm' (B, nv)[, info (H, B, 4) int32]), bitwise H calls
+    of forward with the same forward mode. No autograd (the outputs do not require grad); the device diagnostics
+    counters are not updated."""
+    iterations = _iterations(ITERATIONS if iterations is None else iterations, qpos, "rollout")
+    return _rollout_impl(qpos, qvel, warm, ctrl_seq, friction, com, int(iterations), int(substeps), bool(info))
+
+
+@_on_input_device
+def _rollout_impl(qpos, qvel, warm, ctrl_seq, friction, com, iterations, substeps, want_info):
+    import torch
+    dev = _ready(qpos)
+    fns = _STATE["fns"]
+    if "rollout" not in fns:
+        raise _err("the library has no rollout entry (init(..., rollout=True))", ValueError)
+    nq, nv, nu, _, _ = _sizes()
+    H, B = ctrl_seq.shape[0], qpos.shape[0]
+    for name, x, shape in (("qpos", qpos, (B, nq)), ("qvel", qvel, (B, nv)), ("warm", warm, (B, nv)),
+                           ("ctrl_seq", ctrl_seq, (H, B, nu)), ("friction", friction, (B,)),
+                           ("com", com, (B, _com_words()))):
+        _check(name, x, shape, dev)
+    if substeps < 1 or substeps > 32 or iterations < 0:
+        raise _err("substeps in 1..32 and iterations >= 0", ValueError)
+    kw = dict(dtype=torch.float32, device=qpos.device)
+    qs, vs, w1 = torch.empty((H, B, nq), **kw), torch.empty((H, B, nv), **kw), torch.empty((B, nv), **kw)
+    inf = torch.empty((H, B, 4), dtype=torch.int32, device=qpos.device)
+    if B and H:
+        work = torch.empty((max(int(fns["rollout_work_bytes"](B)), 1),), dtype=torch.uint8, device=qpos.device)
+        st = torch.cuda.current_stream(dev).cuda_stream
+        _rc(fns["rollout"](st, B, H, *map(_ptr, (qpos, qvel, warm, ctrl_seq, friction, com)), iterations, substeps,
+                           _ptr(qs), _ptr(vs), _ptr(w1), _ptr(inf), _ptr(work)), "the rollout launch")
+    return (qs, vs, w1) + ((inf,) if want_info else ())
 
 def backward(tape, friction, com, g_qpos, g_qvel, *, substeps=SUBSTEPS, clamp_kv=CLAMP_KV, normal=NORMAL, ctrl=None,
              clamp_soft=None, kinematics=None, act=None, g_act=None, cone_mu=0.0, impulse_clip=None,
@@ -1348,11 +1549,17 @@ def backward(tape, friction, com, g_qpos, g_qvel, *, substeps=SUBSTEPS, clamp_kv
                         normal=normal, ctrl=ctrl, clamp_soft=clamp_soft, cone_mu=cone_mu, impulse_clip=impulse_clip,
                         g_contacts=g_contacts)
     if _STATE and _STATE["info"].get("act_words"):
+        if g_contacts is not None or not (cone_mu is None or (isinstance(cone_mu, (int, float)) and cone_mu == 0)) or impulse_clip is not None:
+            raise _err("g_contacts / cone_mu / impulse_clip are not available with an actuator state (BAM, activation "
+                       "states) yet", ValueError)
         if int(clamp_kv) == 2 or kinematics is not None:
-            raise _err("the BAM servo model's adjoint: clamp_kv 0 or 1 (the same there: its servo force has no kv), "
-                       "no kinematics outputs", ValueError)
+            raise _err("the adjoint of a build with an actuator state (BAM, activation states): clamp_kv 0 or 1 "
+                       "(the same for BAM, whose servo force has no kv), no kinematics outputs", ValueError)
         gq, gv, gu, info, ga = _ops()["backward"](tape, friction, com, g_qpos, g_qvel, None, [], [], int(substeps),
                                                   int(clamp_kv), int(normal), 0.0, act, g_act)
+        nu, npw = int(_STATE["info"]["nu"]), int(_STATE["info"].get("param_words", 0))
+        if npw:
+            return gq, gv, gu[:, :nu], ga, info, gu[:, nu:nu + npw], gu[:, nu + npw]
         return gq, gv, gu, ga, info
     soft = _soft(clamp_kv, clamp_soft)
     if soft is not None and ctrl is None:

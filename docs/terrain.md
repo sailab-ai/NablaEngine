@@ -1,7 +1,8 @@
 # Terrain
 
-A terrain build adds static terrain (boxes and heightfields shared by every world) to a single-tree robot: the G1 or
-another robot from [robots.md](robots.md). Typical uses are stairs, steps, obstacles and rough heightfields such as
+A terrain build adds static terrain (boxes and heightfields shared by every world) to a robot: the G1 or another
+robot from [robots.md](robots.md), and on the forest engine also a robot with free objects ("Multi-tree models"
+below). Typical uses are stairs, steps, obstacles and rough heightfields such as
 mjlab's sub-terrain grids, with every world on its own sub-terrain.
 
 The terrain is data, not part of the compiled model. It lives in GPU memory, is uploaded once per device, can be
@@ -62,6 +63,9 @@ touches the terrain avoids a second pass:
 body = [m.geom(g).name for g, _, _ in T.robot_terrain_geoms(m, foot_pairs, "body")]
 cfg = T.TerrainConfig(geoms=[n for n in body if n != "head_collision"])   # 32 geoms: one pass
 ```
+
+With object slots the forest engine's slot broad phase runs on full warps (`DK_TERRAIN_SLOT_PACK`, default 1, same
+results).
 
 `set_terrain(ter, cell=1.0)` builds a uniform 2-D grid of `cell`-metre cells for the broad phase. Contacts are sorted
 by pair, terrain element and contact index, so results depend only on the contact set.
@@ -149,6 +153,33 @@ s_max, F_y and rate are stored for your sinkage model and returned per foot in `
 Limits: the limits of `foot_offset` and `contact_grad` (pyramidal cone, condim 1 and 3); rows with k > 0 in a build
 without `terrain_sand` are refused; the G1 engine refuses it. At a sand / hard boundary the support steps by k s (no
 blending). Measured: qvel against MuJoCo Warp (each foot contact with margin -k s), median relative error 9.7e-7.
+
+## Multi-tree models (forest engine)
+
+A forest terrain build takes models with several kinematic trees, e.g. a robot and a free object to carry or push.
+Put every geom that should rest on the terrain into `TerrainConfig.geoms`; each needs a floor pair, whose parameters
+its terrain contacts take. `geoms="body"` covers them when they are all spheres, capsules or boxes.
+
+```python
+from nablaengine.envs import convert
+c = convert.to_engine(open("robot_and_box.xml").read())          # a robot and a free box: 2 trees
+cfg = T.TerrainConfig(geoms="body", objects=4)                   # robot geoms and the box, 4 object slots
+jax_ffi.init(model=c.model, foot_pairs=fp, com_body="torso_link", terrain=cfg)
+jax_ffi.set_terrain(ter)
+```
+
+- A free box collides with terrain boxes and object slots by box-box collision and with heightfields through its 8
+  corners, so it needs `mode="analytic"` (native mode with a box geom is refused).
+- A tree with floor pairs but no geom in `geoms` is not held up by the terrain (its floor pairs are dropped unless
+  `floor=True`); the build warns.
+- Robot box geoms work in terrain builds too (analytic mode).
+- Object-pool geoms ([api.md](api.md), "Object pool") collide with terrain boxes and object slots when they are in
+  `geoms`.
+
+Measured on a G1 with a free box, terrain boxes and four object slots (one control step): against MuJoCo Warp the
+contact sets are equal in 99.6-100% of the worlds per contact class (box on terrain boxes, box on slots, hands on the
+box, feet on boxes, robot on slots), qvel median relative difference 1.9e-6 to 7.6e-5; gradients against float64
+MuJoCo C central differences, median relative error 2.0e-6 to 2.6e-5.
 
 ## Checks
 

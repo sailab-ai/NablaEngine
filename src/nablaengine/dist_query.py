@@ -200,49 +200,53 @@ def resolve(m, pairs, who="nablaengine.dist_query"):
     return slots, labels
 
 
-def check_terrain_params(terrain, params, who="nablaengine.dist_query"):
-    """ValueError for a terrain build with per-world parameters (not supported by the query libraries, as the
-    engine's object_size against the terrain)."""
-    from nablaengine.params import as_params
-    if terrain is not None and as_params(params):
-        raise ValueError(f"{who}: per-world parameters (params=) with a terrain build (terrain=) are not supported")
+def compat_check(model, foot_pairs=(), terrain=None, params=None, interface="dist_query", backend="cuda",
+                 who="nablaengine.dist_query"):
+    """The feature combinations a query library refuses (nablaengine.compat, docs/compatibility.md: the tree engine,
+    activation states, a terrain build with per-world parameters, terrain_sand, sole_thickness / invweight0 per world,
+    the Metal backend), checked on the model before anything is built."""
+    from nablaengine import compat
+    compat.check(compat.features(model, interface=interface, backend=backend, foot_pairs=list(foot_pairs),
+                                 terrain=terrain, params=params), who)
 
 
 def engine_text(m, foot_pairs, com_body, max_contacts=None, max_rows=None, terrain=None, params=None,
-                who="nablaengine.dist_query"):
+                who="nablaengine.dist_query", interface="dist_query"):
     """The forest engine's text a query library is built on and its inputs: a dict with m (the build's model:
     object_size's bound model with that field), params, ter ((TerrainConfig, robot terrain geoms) or None), consts
     (packed constants), load (the constant loader, asynchronous on stream st), engine (adjoint.cuda_source's text,
     include removed), mc (the contact capacity), mr (the row capacity or None). terrain: a TerrainConfig; params:
-    per-world physics parameters (nablaengine.params). Not both (ValueError)."""
+    per-world physics parameters (nablaengine.params). Not both (ValueError). interface: the calling library's
+    compat interface key (compat_check)."""
     import re
     from nablaengine.forest_engine import adjoint, host, object_size, world_params
-    from nablaengine import engines, jax_ffi
+    from nablaengine import jax_ffi
     from nablaengine.params import as_params
-    if not engines.is_forest(m):
-        raise ValueError(f"{who}: the forest engine's models only (nablaengine.engines)")
     params = as_params(params)
-    check_terrain_params(terrain, params, who)
+    compat_check(m, foot_pairs, terrain, params, interface, None, who)
+    from nablaengine.forest_engine import diagexact as _diagexact
+    m = _diagexact.model_without_flag(m)
     if params:
         world_params.check(m, params, foot_pairs, com_body)
-        if "sole_thickness" in params.fields or params.invweight0 != "model":
-            raise ValueError(f"{who}: PhysicsParams sole_thickness / invweight0='per_world' are not supported in this "
-                             "build yet")
         params = object_size.resolve(m, params, com_body)
         m = object_size.bound_model(m, params)
+        if "object_pool" in params.fields:
+            from nablaengine.forest_engine import object_pool
+            object_pool.check(m, params, com_body, terrain, params.sole_geoms)
+            params = object_pool.resolve(m, params)
+            m = object_pool.bound_model(m, params)
     ter = None
     if terrain is not None:
         from nablaengine import terrain as _terrain
-        if getattr(terrain, "terrain_sand", False):
-            raise ValueError(f"{who}: TerrainConfig.terrain_sand is not supported in this build")
         ter = (terrain, _terrain.robot_terrain_geoms(m, foot_pairs, terrain.geoms))
     consts, lays, sizes = adjoint.engine_constants(m, foot_pairs, com_body, **({"terrain": ter} if ter else {}))
     load = host.loader(lays, sizes)
     load = re.sub(r"cudaMemcpyToSymbol\(([^;]*)\);", r"cudaMemcpyToSymbolAsync(\1, 0, cudaMemcpyHostToDevice, st);", load)
     mc_in, mr_in, mc, _ = jax_ffi.capacity(m, terrain, max_contacts, max_rows)
     engine = adjoint.cuda_source(m, mc_in, ter, **({"max_rows": mr_in} if mr_in is not None else {}),
-                                 **({"params": params} if params else {}))
-    engine = engine.replace("#include <cuda_runtime.h>\n", "")
+                                 **({"params": params} if params else {}), render=False)
+    from nablaengine.features import hooks
+    engine = hooks.strip(engine.replace("#include <cuda_runtime.h>\n", ""))
     return dict(m=m, params=params, ter=ter, consts=consts, load=load, engine=engine, mc=mc, mr=mr_in)
 
 
@@ -257,10 +261,10 @@ def terrain_unit(prefix, ter):
 
 
 def com_words(m, ter, params):
-    """Floats per world of the com input of a build (the step's com row)."""
-    from nablaengine.forest_engine import step as fstep
-    comw = fstep.com_words(m) + (ter[0].com_words() - 3 if ter else 0)
-    return comw + (params.width(m.nv) if params else 0)
+    """Floats per world of the com input of a build (the step's com row: nablaengine.features' Layout.com_words)."""
+    from nablaengine import features
+    return features.layout(m, terrain=ter[0] if ter else None, params=params, forest=True,
+                           domains=("com",)).com_words
 
 
 def library_sources(m, foot_pairs, com_body, slots, max_contacts=None, max_rows=None, ffi=True, terrain=None,
@@ -270,11 +274,12 @@ def library_sources(m, foot_pairs, com_body, slots, max_contacts=None, max_rows=
     query geom, the unit's dist_set_terrain). params: per-world physics parameters (nablaengine.params; the com rows
     as the engine library's; object_size also in the queries' geom, forest_engine.object_size.queries). Not both
     (ValueError)."""
-    from nablaengine.forest_engine import dist_device, object_size
+    from nablaengine.forest_engine import dist_device, object_pool, object_size
     e = engine_text(m, foot_pairs, com_body, max_contacts, max_rows, terrain, params)
     m, params, ter = e["m"], e["params"], e["ter"]
     engine, geoms = dist_device.apply(e["engine"], m, slots, **({"terrain": True} if ter else {}))
     engine = object_size.queries(engine, m, params, geoms)
+    engine = object_pool.queries(engine, m, params, geoms)
     unit = UNIT.replace("@PFX@", PREFIX).replace("@LOAD_CONSTS@", e["load"]).replace("@ENGINE@", engine)
     if params:
         assert unit.count("o[4] = COM_WORDS;") == 1
@@ -377,9 +382,11 @@ _J = {}
 
 
 def init(model, pairs, max_distance=1.0, *, foot_pairs=(), com_body=None, max_contacts=None, max_rows=None,
-         terrain=None, params=None):
+         terrain=None, params=None, contact_forces=False, contact_grad=False):
     """Initialise jax_ffi with the model (jax_ffi.init(model=model, foot_pairs=..., com_body=..., max_contacts=...,
-    max_rows=..., terrain=..., params=...)) and build / load the query library for the pairs (module docstring).
+    max_rows=..., terrain=..., params=..., contact_forces=..., contact_grad=...)) and build / load the query library
+    for the pairs (module docstring). contact_forces, contact_grad: passed to jax_ffi.init (the engine's contact output
+    and its VJP; the query library is the same either way).
     max_distance: the queries' cutoff (m; query takes another per call). terrain: a nablaengine.terrain.TerrainConfig
     (a terrain build: pairs with TERRAIN; the terrain jax_ffi.set_terrain uploads, before or after init, reaches the
     query library too). params: per-world physics parameters (nablaengine.params, as jax_ffi.init's: com is then
@@ -388,17 +395,15 @@ def init(model, pairs, max_distance=1.0, *, foot_pairs=(), com_body=None, max_co
     info). One query library per process."""
     import jax
     from nablaengine import jax_ffi
-    check_terrain_params(terrain, params)
+    compat_check(model, foot_pairs, terrain, params)
     with _LOCK:
         if _J:
             raise RuntimeError("nablaengine.dist_query: already initialised (one query library per process)")
         einfo = jax_ffi.init(model=model, foot_pairs=list(foot_pairs), com_body=com_body, max_contacts=max_contacts,
                              max_rows=max_rows, **({"terrain": terrain} if terrain is not None else {}),
-                             **({"params": params} if params else {}))
-        if einfo["engine"] != "forest":
-            raise ValueError("nablaengine.dist_query: the forest engine's models only")
-        if einfo.get("actuator"):
-            raise ValueError("nablaengine.dist_query: not with an actuator model yet")
+                             **({"params": params} if params else {}),
+                             **({"contact_forces": contact_forces} if contact_forces else {}),
+                             **({"contact_grad": True} if contact_grad else {}))
         m = jax_ffi._STATE["m"]
         b = _build(m, einfo["foot_pairs"], einfo["com_body"], pairs, max_contacts, max_rows, True, einfo["arch"],
                    jax.ffi.include_dir(), "libdk_dist", terrain, params)
@@ -509,7 +514,8 @@ def torch_init(model, pairs, max_distance=1.0, *, device=None, foot_pairs=(), co
     available; ctypes entries on torch's current stream; no jax needed). Arguments as init(); returns its dict."""
     import torch
     from nablaengine import torch_ffi
-    check_terrain_params(terrain, params)
+    from nablaengine import _backend
+    compat_check(model, foot_pairs, terrain, params, backend=_backend.name())
     with _LOCK:
         if _T:
             raise RuntimeError("nablaengine.dist_query: torch_init already called (one query library per process)")
@@ -517,10 +523,6 @@ def torch_init(model, pairs, max_distance=1.0, *, device=None, foot_pairs=(), co
                                max_contacts=max_contacts, max_rows=max_rows,
                                **({"terrain": terrain} if terrain is not None else {}),
                                **({"params": params} if params else {}))
-        if einfo["engine"] != "forest":
-            raise ValueError("nablaengine.dist_query: the forest engine's models only")
-        if einfo.get("actuator"):
-            raise ValueError("nablaengine.dist_query: not with an actuator model yet")
         dev = torch_ffi._device_index(device)
         cc = torch.cuda.get_device_capability(dev)
         arch = os.environ.get("DK_ARCH") or f"sm_{cc[0]}{cc[1]}"

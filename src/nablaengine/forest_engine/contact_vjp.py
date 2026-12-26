@@ -266,6 +266,16 @@ def _geom_poses(src):
     return src[j:k].rstrip("\n")
 
 
+_LOCAL = re.compile(r"\n  const float\* (\w+) = s\.pw \+ \w+;  // \((?:object_size|object_pool)\)")
+
+
+def _locals(src, body):
+    i = src.index("void adj_contacts(Adj& s, int lane, float* dbg_in) {")
+    j = src.index(_GEOM_HEAD, i)
+    return "".join(mt.group(0) for mt in _LOCAL.finditer(src, i, j)
+                   if re.search(r"\b" + mt.group(1) + r"\b", body))
+
+
 def engine(src, spec, m):
     """The engine text (adjoint.cuda_source's unit after forest_engine.contact_forces.engine) with the contact output's
     VJP."""
@@ -299,7 +309,12 @@ def engine(src, spec, m):
         raise RuntimeError("contact_vjp: adj_contact_one's dbg parameter")
     src = src[:j] + sig + ", float* cgx" + src[j + len(sig):]
     k = src.index(") {", j)
-    extra = re.findall(r"float\* (\w+)", src[j + len(sig) + len(", float* cgx"):k])
+    tail = src[j + len(sig) + len(", float* cgx"):k]
+    params = re.findall(r"float\* (\w+)|(CC_REC_PARAM)", tail)
+    if re.sub(r"float\* \w+|CC_REC_PARAM|[\s,]", "", tail):
+        raise RuntimeError(f"contact_vjp: adj_contact_one's parameters after cgx: {tail!r}")
+    extra = [x for x, _ in params if x]
+    has_rec = any(r for _, r in params)
     has_pp = "pp" in extra
     has_mg = "mg" in extra
     calls = src.count("adj_contact_one(s, c, pair, slot, zone, cw, dbg")
@@ -326,8 +341,10 @@ def engine(src, spec, m):
     pb = "  cot[1] = cot[2] = cot[3] = 0.f;\n  contact_pbar_motion(Wv, Wa, Wl, Ov, Oa, Ol, cot + 1);\n"
     src = _sub(src, pb, pb + "  if (cgo)  // (contact_vjp) the words' geometry, F's frame, the moments' arm\n"
                "    cg_dmu = cg_geom(s, c, pair, dim, mu, zone, fr, p, Vv, Va, d, D, k, b, imp, cg_Ft, cg_pb, cot, cgx);\n"
-               + ("  if (PFOOT(pair) && zone" + (" && !em_mu" if "const bool em_mu" in src else "")
-                  + ") pp[6] -= cg_dmu;  // (contact_vjp: the frame forces' mu, world_params)\n" if has_pp else "")
+               + ("  if (" + ("(PFOOT(pair) || PMAT(pair))" if "PMAT(pair)" in src else "PFOOT(pair)") + " && zone"
+                  + (" && !em_mu" if "const bool em_mu" in src else "")
+                  + ") pp[6] -= cg_dmu;  // (contact_vjp: the frame forces' mu, world_params / forest_engine.material)\n"
+                  if has_pp else "")
                + ("  if (om_e >= 0 && zone) mg[6] -= cg_dmu;  // (contact_vjp: the frame forces' mu, OBJ_MAT)\n"
                   if has_mg else "")
                + "  (void)cg_dmu;\n", 1, "adj_contact_one's geometry cotangent")
@@ -373,11 +390,25 @@ def engine(src, spec, m):
                "#endif\n" + red, 1, "adj_contacts' batch end")
     pre = (PRE.replace("@GEOM_POSES@", _geom_poses(src)).replace("@PAIR_SLOT@", _pair_slot(src))
            .replace("@ROW0@", _row_line(src))
-           .replace("@PP_DECL@", "".join(f"      float {x}_[8] = {{0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f}};\n"
-                                         for x in extra).rstrip("\n"))
-           .replace("@PP_ARG@", "".join(f", {x}_" for x in extra)))
+           .replace("@PP_DECL@", ("".join(f"      float {x}_[8] = {{0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f}};\n"
+                                          for x in extra)
+                                  + ("#if CC_COOP_ON\n      CyRec crec;\n      crec.kind = -1;\n#endif\n"
+                                     if has_rec else "")).rstrip("\n"))
+           .replace("@PP_ARG@", "".join(f", {x}_" if x else " CC_REC_ARG" for x, _ in params)))
+    head = "  if (!(s.cgt || s.cgw)) return;\n"
+    if pre.count(head) != 1:
+        raise RuntimeError("contact_vjp: cg_pre's head")
+    loc = _locals(src, pre)
+    pre = pre.replace(head, head + loc.lstrip("\n") + ("\n" if loc else ""))
     lim = "template <bool DBG>\n__device__ __noinline__ void adj_contacts(Adj& s, int lane, float* dbg_in) {"
     src = _sub(src, lim, lim, 1, "adj_contacts' head")
+    coop = "    cc_coop(s, lane, cb >= 0 && CC_COOP_PAIR(pair) && crec.kind == 1, pair, slot, cw, crec);"
+    if coop in src:
+        src = _sub(src, coop, coop.replace("crec.kind == 1,", "crec.kind == 1 && (zone || cg_nz12(cw + 12)),"), 1,
+                   "ccd_coop's cc_coop call")
+        src = _sub(src, lim, "__device__ __forceinline__ bool cg_nz12(const float* x) {  // (contact_vjp)\n"
+                   "  bool nz = false;\n  for (int t = 0; t < 12; t++) nz = nz || x[t] != 0.f;\n  return nz;\n}\n"
+                   + lim, 1, "adj_contacts' head")
     ps = "  adj_poses(s, lane);  // A3: poses and channel 1\n  APROF(APROF_POSES);\n"
     src = _sub(src, ps, ps + "  cg_pre(s, lane);  // (contact_vjp) the contacts' a* bar term\n", 1, "adj_substep's poses")
     lam = "  for (int i = lane; i < NV; i += 32) s.lam[i] = s.abar[i];\n"

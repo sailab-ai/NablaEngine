@@ -164,6 +164,8 @@ def main():
     ap.add_argument("--drop-spatial", action="store_true", help="connect_check.py's option")
     ap.add_argument("--no-tfd", action="store_true", help="skip the mjd_transitionFD product")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--vel-scale", type=float, default=1.0,
+                    help="scale the corpus' qvel (small values: frictionloss rows on their quadratic piece)")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
     cv = cc.load(a.model, a.tendon_to_joint, a.no_fluid, a.uniform_limits, a.drop_spatial)
@@ -177,8 +179,9 @@ def main():
                nv=int(m.nv), connects=len(equality.connects(m)), joint_eqs=len(equality.rows(m)),
                tendon_eqs=len(tendon.tendon_eqs(m)), limited_tendons=len(tendon.limited(m)),
                passive_tendons=len(tendon.passive(m)), armature_tendons=len(tendon.armature(m)),
-               states=a.states, mujoco=mujoco.__version__, seed=a.seed, by_substeps={})
+               frictionloss_tendons=len(tendon.friction(m)), vel_scale=a.vel_scale, states=a.states, mujoco=mujoco.__version__, seed=a.seed, by_substeps={})
     q, v, u = cc.corpus(mo, a.states, a.seed)
+    v = (v * np.float32(a.vel_scale)).astype(np.float32)
     info = cc.engine_init(m)
     mm = tight(mo)
     rng = np.random.default_rng(a.seed + 7)

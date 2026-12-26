@@ -75,7 +75,7 @@ def _step_fn(iterations, substeps, variant):
     @mx.custom_function
     def f(qpos, qvel, warm, ctrl, friction, com):
         q1, v1, w1, _, (e, t) = _run([qpos, qvel, warm, ctrl, friction, com], iterations, substeps, True)
-        try:  # the tape leaves its slot as a fourth output: the backward reads it there and runs no second forward
+        try:
             return mx.array(q1), mx.array(v1), mx.array(w1), mx.array(e[0].tape[t, :qpos.shape[0]])
         finally:
             e[2].discard(t)

@@ -108,6 +108,16 @@ counters `fwd_contact_overflow_worlds` / `fwd_row_overflow_worlds`, and with `se
 `DK_OVERFLOW_WARN=1`; off by default) a `RuntimeWarning` from `read_diagnostics()` and once more at exit for counts
 nobody read.
 
+`step()` runs 10 Newton iterations unless `iterations=` is passed (`"model"`: the model's `opt.iterations`), as
+in JAX (`docs/api.md`, `EnginePhysics`).
+
+The Newton convergence probe runs as in JAX (`docs/api.md`, Diagnostics, Newton convergence) on the first `step()`
+of each `iterations`, `substeps` and device (about 0.07 s once on a V100; deferred while a CUDA graph is captured or
+`torch.compile` traces; the counters are off during it), with the same `NonConvergenceWarning`, `DK_WARN_NONCONV` and
+`DK_WARN_NONCONV_THRESHOLD`; `check_convergence(qpos, qvel, warm, ctrl, friction, com, iterations=, steps=1)` tests
+given states. Loading a cached artifact of a model other than the default without building it in the process leaves
+no model to probe; it is then skipped.
+
 `set_diagnostics(False)` switches the counters and the backward's non-finite bits off (the backward's `info` then holds
 the adjoint's flags only); outputs and gradients are the same. The counters are one small kernel per forward and per
 backward in the library, so they cost almost nothing (V100, 4096 worlds: forward + backward 10.56 ms on, 10.53 ms off).
@@ -143,11 +153,12 @@ python examples/train_bptt.py             # from a checkout: cartpole-balance by
   optional: a prebuilt host library is part of the package.
 - Differentiated steps keep their tapes until their backward, in pools of `DK_METAL_FFI_SLOTS` (default 40) slots
   that grow as a window needs.
-- A step or backward with another adjoint variant (`clamp_kv`, `normal`) than `init()`'s builds that variant once;
-  not in a terrain build.
+- A step or backward with another adjoint variant than the current one builds that variant once (cached; not in a
+  terrain build): `clamp_kv`, `normal`, and the backward's run-time parameters, which are constants of a Metal
+  build: `clamp_soft` (`clamp_kv=2`) and a `contact_surrogate` build's `cone_mu` and `impulse_clip`. A new value
+  takes one compilation (3-8 s) the first time.
 - `diagnostics()` / `read_diagnostics()` report the call, world, overflow and backward-row counters; the others read 0.
-- Not on Metal (they raise): `capacity_diag`, `contact_surrogate`, `contact_grad`,
-  `clamp_soft`, `cone_mu`, `impulse_clip`, terrain object slots and `terrain_material`.
+- `clamp_kv=2` in a BAM build raises on both backends (the servo force has no kv).
 - Results are not bitwise those of a CUDA GPU (float32 rounding; the Metal builds also use faster factorizations
   that are off by default on CUDA).
 

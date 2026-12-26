@@ -26,11 +26,63 @@ class Bam:
     vin_nom: float = 7.4
     vin_min: float = 6.0
     max_current: object = "firmware"
+    joints: object = "model"
+    dofs: tuple = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "max_current", _norm_current(self.max_current))
+        object.__setattr__(self, "joints", _norm_joints(self.joints))
 
     def key(self):
         mc = self.max_current if self.max_current in (None, "firmware") else f"{float(self.max_current):g}"
-        return (f"bam:{self.params}:kp_fw={float(self.kp_fw):g}:vin_nom={float(self.vin_nom):g}"
-                f":vin_min={float(self.vin_min):g}:max_current={mc}")
+        k = (f"bam:{self.params}:kp_fw={float(self.kp_fw):g}:vin_nom={float(self.vin_nom):g}"
+             f":vin_min={float(self.vin_min):g}:max_current={mc}")
+        if self.dofs is not None:
+            groups = {}
+            for i, (pp, c) in enumerate(self.dofs):
+                groups.setdefault((pp, c), []).append(i)
+            k += ":joints=" + ";".join(f"{pp}@{_cur_key(c)}:{','.join(map(str, ix))}" for (pp, c), ix in groups.items())
+        elif self.joints not in ("model", ()):
+            k += ":joints=" + ";".join(f"{r}={pp}@{_cur_key(c)}" for r, pp, c in self.joints)
+        return k
+
+
+def _norm_current(mc):
+    if mc is None or mc == "firmware":
+        return mc
+    if isinstance(mc, str) and mc.lower() == "none":
+        return None
+    return float(mc)
+
+
+def _cur_key(mc):
+    return mc if mc in (None, "firmware") else f"{float(mc):g}"
+
+
+def _norm_joints(j):
+    if j is None:
+        return ()
+    if isinstance(j, str):
+        if j != "model":
+            raise ValueError(f"Bam(joints={j!r}): 'model', None, a dict or (regex, params, max_current) entries")
+        return j
+    items = j.items() if isinstance(j, dict) else j
+    out = []
+    for e in items:
+        e = tuple(e)
+        if len(e) == 2:
+            r, v = e
+            if isinstance(v, dict):
+                v = (v.get("params", "xl330/m6"), v.get("max_current", "firmware"))
+            pp, mc = (v, "firmware") if isinstance(v, str) else tuple(v)
+        elif len(e) == 3:
+            r, pp, mc = e
+        else:
+            raise TypeError(f"Bam(joints=...): entries are (regex, params[, max_current]), not {e!r}")
+        if not isinstance(r, str) or not isinstance(pp, str):
+            raise TypeError(f"Bam(joints=...): (regex, params, max_current) with string regex and params, not {e!r}")
+        out.append((r, pp, _norm_current(mc)))
+    return tuple(out)
 
 
 class Actuators:
@@ -67,7 +119,7 @@ class Spec:
 
     def key(self, m):
         """The build's info["actuator"]: MotorLimits.key(m) for torque-speed limits (= info["motor_limits"])."""
-        return self.motor.key(m) if self.motor is not None else self.bam.key()
+        return self.motor.key(m) if self.motor is not None else bind(self, m).bam.key()
 
 
 def _from_kind(d, where):
@@ -77,7 +129,7 @@ def _from_kind(d, where):
         try:
             return Spec(bam=Bam(**d))
         except TypeError as e:
-            raise TypeError(f"{where}={{'kind': 'bam', ...}}: {e} (keys: params, kp_fw, vin_nom, vin_min, max_current)") from None
+            raise TypeError(f"{where}={{'kind': 'bam', ...}}: {e} (keys: params, kp_fw, vin_nom, vin_min, max_current, joints)") from None
     if kind in ("torque_speed", "motor_limits"):
         if set(d) - {"curves", "name", "require_all"}:
             raise TypeError(f"{where}={{'kind': {kind!r}, ...}}: keys curves, name, require_all")
@@ -94,9 +146,17 @@ def _from_actuators(a):
         return Spec(motor=MotorLimits(curves=tuple(ts), name=a.name))
     if ts:
         raise ValueError("actuator: BAM together with torque-speed limits in one build is not supported")
-    if len(set(bam)) != 1 or a.entries[-1][0] != ".*":
-        raise ValueError("actuator: BAM takes one Bam model on every actuated joint (Actuators((r'.*', Bam(...)),))")
-    return Spec(bam=bam[0])
+    if a.entries[-1][0] != ".*":
+        raise ValueError("actuator: BAM covers every actuated joint (the last entry (r'.*', Bam(...)))")
+    if len(set(bam)) == 1:
+        return Spec(bam=bam[0])
+    last = a.entries[-1][1]
+    shared = lambda b: (b.kp_fw, b.vin_nom, b.vin_min) == (last.kp_fw, last.vin_nom, last.vin_min)
+    if not all(shared(b) and b.joints in ("model", ()) for b in bam):
+        raise ValueError("actuator: per-joint Bam models in one Actuators share kp_fw, vin_nom and vin_min and have no "
+                         "joints= of their own (Bam(joints=...) is the general form)")
+    return Spec(bam=Bam(last.params, last.kp_fw, last.vin_nom, last.vin_min, last.max_current,
+                        joints=tuple((p, b.params, b.max_current) for p, b in a.entries[:-1])))
 
 
 def resolve(actuator=None, motor_limits=None, where="actuator"):
@@ -143,23 +203,20 @@ def check_engine(spec, forest, where):
     return
 
 
-def check_bam_build(spec, where, terrain=None, params=None, contact_forces=False):
-    """Refuse the build options BAM does not support yet (ValueError): a terrain build, per-world parameters, the
-    contact-force table, DK_CLAMP_IMPLICIT=2."""
+def bind(spec, m):
+    """spec with its Bam bound to the MjModel m's actuated joints (bam.bind: the per-joint servos, or the uniform Bam
+    itself); other specs as they are."""
     if spec is None or spec.bam is None:
-        return
-    bad = [what for on, what in ((terrain is not None, "a terrain build"), (bool(params), "per-world parameters "
-                                 "(params=)"), (bool(contact_forces), "contact_forces=True")) if on]
-    from nablaengine.g1_engine import step
-    if step.clamp_implicit()[0] == 2:
-        bad.append("DK_CLAMP_IMPLICIT=2")
-    if bad:
-        raise ValueError(f"{where}: actuator='bam' is not available with {', '.join(bad)} yet")
+        return spec
+    from nablaengine._optional import BAM, load
+    bam = load("nablaengine.actuators", BAM, "bam")
+    b = bam.bind(spec.bam, m)
+    return spec if b is spec.bam else Spec(bam=b)
 
 
 def prepare_model(spec, m):
     """The model the build simulates: bam.prepare(m, spec.bam) for BAM (the servo model's engine form, checked), else
-    m itself."""
+    m itself. spec: bound to m (bind) first."""
     if spec is None or spec.bam is None:
         return m
     from nablaengine._optional import BAM, load

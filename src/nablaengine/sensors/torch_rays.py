@@ -54,7 +54,7 @@ def _lib(arch):
 class SceneRays:
     """scene = SceneRays(device, terrain=None, cell=1.0, floor_z=None, robot=None (robot_mesh.load's dict), nbody=0,
     exclude_body=-1); scene.cast(pos, rot, off, dir, max_distance, xpos, xquat, objects) -> dist (B, N), id (B, N) int32,
-    normal (B, N, 3). objects: None or (B, K, 15) per-world boxes. grad="first_order": dist differentiable (autograd)
+    normal (B, N, 3). objects: None or (B, K, 15) per-world boxes, capsules or spheres (raycore's object rows). grad="first_order": dist differentiable (autograd)
     w.r.t. pos, rot, off, dir, xpos, xquat, objects (raygrad; the forward outputs are the same as grad="none")."""
 
     def __init__(self, device="cuda", terrain=None, cell=1.0, floor_z=None, robot=None, nbody=0, exclude_body=-1):

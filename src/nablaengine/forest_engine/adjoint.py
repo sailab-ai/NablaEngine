@@ -161,6 +161,8 @@ struct Adj {
   float ny[NV], lam[NV];  // -y, lambda
   float qbar[NQ], vbar[NV], ubar[NU];  // cotangents of the substep's output, then of its input; ctrl (summed)
   float com[3], fric;
+//@@slot Adj.members
+//@@end Adj.members
   float fixq[NFIX > 0 ? NFIX : 1][4], fixx[NFIX > 0 ? NFIX : 1][3];  // the fixtures' placements (com words)
   unsigned clamp[(NV + 31) / 32];  // the record's actuator clamp mask (dof bits)
   unsigned kvoff[(NV + 31) / 32], uclamp[(NV + 31) / 32];  // the record's implicit-kv-off and ctrl-clamp masks
@@ -558,7 +560,7 @@ __device__ __forceinline__ void adj_poses(Adj& s, int lane) {
   const int b = lane, d = b < NB ? c_depth[b] : -1, p = b < NB ? c_parent[b] : 0;
   if (lane == 0) {  // the world body, at rest, with gravity as its acceleration (the forward's substep_pre)
     s.Q[0][0] = 1.f; s.Q[0][1] = s.Q[0][2] = s.Q[0][3] = 0.f;
-    for (int k = 0; k < 3; k++) { s.X[0][k] = s.W[0][k] = s.V[0][k] = s.AL[0][k] = 0.f; s.A[0][k] = -c_grav[k]; }
+    for (int k = 0; k < 3; k++) { s.X[0][k] = s.W[0][k] = s.V[0][k] = s.AL[0][k] = 0.f; s.A[0][k] = -@@acc:gravity(k)@@; }
   }
   __syncwarp();
   for (int L = 1; L <= MAXD; L++) {
@@ -769,11 +771,11 @@ __device__ __noinline__ void adj_solves(Adj& s, const float* rec, int lane) {
   for (int i = lane; i < NV; i += 32) {  // Q = M + h (kv + damping), kv off at the actuator forcerange (the record's;
                                          // DK_CLAMP_IMPLICIT=1: also at the joint's limit, =2: kv w there)
 #if DK_CLAMP_IMPLICIT == 2
-    const float kv = ((s.kvoff[i >> 5] >> (i & 31)) & 1u) ? 0.f : c_kv[i] * fabsf(s.kvw[i]);
+    const float kv = ((s.kvoff[i >> 5] >> (i & 31)) & 1u) ? 0.f : @@acc:act_kv(i)@@ * fabsf(s.kvw[i]);
 #else
-    const float kv = ((s.kvoff[i >> 5] >> (i & 31)) & 1u) ? 0.f : c_kv[i];
+    const float kv = ((s.kvoff[i >> 5] >> (i & 31)) & 1u) ? 0.f : @@acc:act_kv(i)@@;
 #endif
-    s.abar[i] -= h * (kv + c_damp[i]) * s.y[i];
+    s.abar[i] -= h * (kv + @@acc:dof_damping(i)@@) * s.y[i];
     s.ny[i] = -s.y[i];
   }
   __syncwarp();
@@ -782,7 +784,7 @@ __device__ __noinline__ void adj_solves(Adj& s, const float* rec, int lane) {
   {  // |M a*| for the residual check's scale
     tri_mul_llt(s.L, s.a, s.tmp, s.did, lane);
     float acc = 0.f;
-    for (int i = lane; i < NV; i += 32) { float x = s.did[i] - h * c_kv[i] * s.a[i]; acc += x * x; }
+    for (int i = lane; i < NV; i += 32) { float x = s.did[i] - h * @@acc:act_kv(i)@@ * s.a[i]; acc += x * x; }
     acc = warp_sum(acc);
     if (lane == 0) s.ma_norm = sqrtf(acc);
     __syncwarp();
@@ -813,7 +815,7 @@ __device__ __forceinline__ float lam_soft(const Adj& s, int i) {
   if (!(s.soft > 0.f)) return 0.f;
   // (the forest engine: the affine force at the clamped ctrl, the tighter of the actuator and joint force limits)
   const float u = fminf(fmaxf(s.u[a], c_ctrlr[2 * i]), c_ctrlr[2 * i + 1]);
-  const float f = c_kp[i] * u - c_kq[i] * s.q[DQADR(i)] - c_kv[i] * s.v[i], fmax = fminf(c_afrc[i], c_frclim[i]);
+  const float f = @@acc:act_kp(i)@@ * u - @@acc:act_kq(i)@@ * s.q[DQADR(i)] - @@acc:act_kv(i)@@ * s.v[i], fmax = fminf(c_afrc[i], c_frclim[i]);
   const float w = expf(-fmaxf((fabsf(f) - fmax) / fmax, 0.f) / s.soft);
   return w > 0.f ? w * s.lam[i] : 0.f;
 }
@@ -834,23 +836,25 @@ __device__ void adj_compose(Adj& s, int lane) {
       const int a = ACT_OF(i);
       const float wv = s.kvw[i];
       if (a < 0 || ((s.kvoff[i >> 5] >> (i & 31)) & 1u) || !(fabsf(wv) < 1.f)) continue;
-      const float fb = h * c_kv[i] * s.ny[i] * (s.a[i] - s.at[i]) * (-wv / (DK_CLAMP_IMPLICIT_DELTA * c_frclim[i]));
-      s.Pq[i] += c_kq[i] * fb;
-      s.Pv[i] += c_kv[i] * fb;
-      if (!((s.uclamp[i >> 5] >> (i & 31)) & 1u)) s.ubar[a] += c_kp[i] * fb;
+      const float fb = h * @@acc:act_kv(i)@@ * s.ny[i] * (s.a[i] - s.at[i]) * (-wv / (DK_CLAMP_IMPLICIT_DELTA * c_frclim[i]));
+      s.Pq[i] += @@acc:act_kq(i)@@ * fb;
+      s.Pv[i] += @@acc:act_kv(i)@@ * fb;
+      if (!((s.uclamp[i >> 5] >> (i & 31)) & 1u)) s.ubar[a] += @@acc:act_kp(i)@@ * fb;
     }
     __syncwarp();
   }
 #endif
+//@@own actuator.force_model.adj
   for (int i = lane; i < NV; i += 32) {  // force = kp u - kq q - kv v (unclamped dofs), passive -damping v
     const int a = ACT_OF(i);
-    s.Pv[i] += c_damp[i] * s.lam[i];
+    s.Pv[i] += @@acc:dof_damping(i)@@ * s.lam[i];
     if (a < 0) continue;
     float lt = LAM_ACT(s, i);
-    s.Pq[i] += c_kq[i] * lt;
-    s.Pv[i] += c_kv[i] * (DK_ADJ_CLAMP_KV ? lt : s.lam[i]);
-    if (!((s.uclamp[i >> 5] >> (i & 31)) & 1u)) s.ubar[a] += c_kp[i] * lt;  // ctrl at its ctrlrange: none
+    s.Pq[i] += @@acc:act_kq(i)@@ * lt;
+    s.Pv[i] += @@acc:act_kv(i)@@ * (DK_ADJ_CLAMP_KV ? lt : s.lam[i]);
+    if (!((s.uclamp[i >> 5] >> (i & 31)) & 1u)) s.ubar[a] += @@acc:act_kp(i)@@ * lt;  // ctrl at its ctrlrange: none
   }
+//@@end actuator.force_model.adj
   __syncwarp();
   for (int i = lane; i < NV; i += 32) s.vbar[i] -= s.Pv[i];
 #ifdef JT_FREE_DOF  // (source.joint_header) the hinge / slide dofs one per lane, then the free bodies
@@ -1280,10 +1284,10 @@ __device__ void adj_residual(Adj& s, const float* ctrl, float* dbg, int lane) {
   for (int i = lane; i < NV; i += 32) {
     float tau = 0.f;
     if (i >= 6 && ctrl) {
-      tau = c_kp[i] * (ctrl[i - 6] - s.q[i + 1]) - c_kv[i] * s.v[i];
+      tau = @@acc:act_kp(i)@@ * (ctrl[i - 6] - s.q[i + 1]) - @@acc:act_kv(i)@@ * s.v[i];
       tau = fminf(fmaxf(tau, -c_frclim[i]), c_frclim[i]);
     }
-    float r = s.did[i] + c_armature[i] * s.a[i] - tau - s.jtf[i];
+    float r = s.did[i] + @@acc:dof_armature(i)@@ * s.a[i] - tau - s.jtf[i];
     dbg[DBG_RESID + i] = r;
     rr += r * r; tt += tau * tau; ii += s.did[i] * s.did[i]; ff += s.jtf[i] * s.jtf[i];
   }
@@ -1364,6 +1368,8 @@ __device__ void adj_substep(Adj& s, const float* rec, int lane, float* dbg, cons
     if (DK_ADJ_STAGE < 2 && (hd & 0x3FFFFu)) s.flags |= ADJ_ROWS_SKIPPED;  // contacts (ncon) or rows (nefc)
     if (!DK_ADJ_CONTACTS && (hd & 0xFFu)) s.flags |= ADJ_ROWS_SKIPPED;  // contacts frozen (adj_contacts: per contact)
   }
+//@@hook adj.record.load.w2
+//@@end adj.record.load.w2
   }  // wid 0
 #if DK_ADJ_WARPS == 2
   __syncthreads();
@@ -1378,6 +1384,8 @@ __device__ void adj_substep(Adj& s, const float* rec, int lane, float* dbg, cons
   asm volatile("bar.sync 1, 64;" ::: "memory");  // warp 1's poses
 #else
   __syncwarp();
+//@@hook adj.record.load
+//@@end adj.record.load
   APROF(APROF_RECORD);
   adj_poses(s, lane);  // A3: poses and channel 1
   APROF(APROF_POSES);
@@ -1432,9 +1440,9 @@ __device__ void adj_substep(Adj& s, const float* rec, int lane, float* dbg, cons
     __syncwarp();
     for (int i = lane; i < NV; i += 32) {
       float lt = LAM_ACT(s, i);
-      s.tmp[i] = c_kp[i] * lt;
-      dbg[DBG_RES_QVEL_ACT + i] = i >= 6 ? c_kv[i] * (DK_ADJ_CLAMP_KV ? lt : s.lam[i]) : 0.f;
-      if (i >= 6) dbg[DBG_GRAD_CTRL_K + i - 6] = c_kp[i] * lt;
+      s.tmp[i] = @@acc:act_kp(i)@@ * lt;
+      dbg[DBG_RES_QVEL_ACT + i] = i >= 6 ? @@acc:act_kv(i)@@ * (DK_ADJ_CLAMP_KV ? lt : s.lam[i]) : 0.f;
+      if (i >= 6) dbg[DBG_GRAD_CTRL_K + i - 6] = @@acc:act_kp(i)@@ * lt;
       s.Pq[i] = 0.f; s.Pv[i] = 0.f;
     }
     __syncwarp();
@@ -1491,7 +1499,11 @@ __global__ void k_adjoint(int nw, int nsub, const float* tape, const float* fric
   for (int i = lane; i < NQ; i += 32) s.qbar[i] = gq_out[(size_t)w * NQ + i];
   for (int i = lane; i < NV; i += 32) s.vbar[i] = gv_out[(size_t)w * NV + i];
   for (int i = lane; i < NU; i += 32) s.ubar[i] = 0.f;
+//@@hook adj.init
+//@@end adj.init
   if (lane < 3) s.com[lane] = com[(size_t)w * COM_WORDS + lane];
+//@@hook world.load
+//@@end world.load
   load_fixtures(s, com, w, lane);
   if (lane == 0) s.fric = fric ? fric[w] : 0.f;
 #if DK_ADJ_CLAMP_KV == 2
@@ -1510,6 +1522,8 @@ __global__ void k_adjoint(int nw, int nsub, const float* tape, const float* fric
   for (int i = lane; i < NQ; i += 32) gq_in[(size_t)w * NQ + i] = s.qbar[i];
   for (int i = lane; i < NV; i += 32) gv_in[(size_t)w * NV + i] = s.vbar[i];
   for (int i = lane; i < NU; i += 32) gctrl[(size_t)w * NU + i] = s.ubar[i];
+//@@hook adj.output
+//@@end adj.output
   if (lane == 0) info[w] = s.flags;
 #ifdef DK_PROFILE
   APROF(APROF_IO);
@@ -1585,7 +1599,7 @@ def contact_row_line(src):
 
 
 def cuda_source(m, max_contacts=None, terrain=None, max_rows=None, params=None, motor=None, surrogate=False,
-                bam=None, noslip_pairs=None):
+                bam=None, noslip_pairs=None, render=True):
     """The device code of the forward and the adjoint as one compilation unit, with k_adjoint's launch helpers
     (adj_launch_smem; no __global__ forward kernel, no host main). max_contacts, max_rows: the capacities per world
     (step.check_capacity; None: step.maxcon, step.nefc). An elliptic model gets forest_engine.elliptic's edits, a model
@@ -1596,7 +1610,9 @@ def cuda_source(m, max_contacts=None, terrain=None, max_rows=None, params=None, 
     on the final text, params resolved by object_size.resolve and m its bound_model). surrogate: the backward-only contact-gradient surrogates (forest_engine.surrogate: k_adjoint takes
     cone_mu, impulse_clip after its other arguments; False: the text unchanged). terrain: (TerrainConfig, robot geoms)
     for a terrain build (forest_engine.terrain; None: the text unchanged). bam: a nablaengine.actuators.Bam (the BAM servo
-    model: forest_engine.bam_hooks; None: the text unchanged)."""
+    model: forest_engine.bam_hooks; None: the text unchanged). render: the accessors rendered (features.accessors.finish;
+    False: the placeholders and override declarations kept, for a caller that adds fragments and renders at
+    features.hooks.strip)."""
     step.check_capacity(m, max_contacts, max_rows, terrain)
     from nablaengine.forest_engine import margin, midphase as _mid, noslip as _ns
     margin.check(m, terrain, bool(surrogate), _ns.enabled(m), _mid.enabled(m))
@@ -1606,16 +1622,20 @@ def cuda_source(m, max_contacts=None, terrain=None, max_rows=None, params=None, 
     from nablaengine.forest_engine import world_params
     if terrain is None:
         src = (source.header(m, maxd, 1) + step.EXTRA_HEADER + step.step_header(m, max_contacts, max_rows)
-               + tape.header(m, max_contacts, max_rows=max_rows, **({"motor": True} if motor is not None else {}))
+               + tape.header(m, max_contacts, max_rows=max_rows, motor=motor is not None, bam=bam, params=params)
                + header(m) + source.DEVICE + step.STEP_DEVICE + step.STEP_KERNEL + adjoint_contact.source(m)
                + ADJ_DEVICE + ADJ_KERNEL)
     else:
+        if model_hooks.sbb_tape(m):
+            raise ValueError("DK_SBB_MULTI=2: not in a terrain build (its box CCD entries use the record's twit block)")
         from nablaengine.forest_engine import terrain as _ter
+        tdefer = _ter.defer_box_geoms(m, terrain, bam)
         src = (source.header(m, maxd, 1) + step.EXTRA_HEADER
-               + _ter.header(step.step_header(m, max_contacts, max_rows), m, terrain)
-               + tape.header(m, max_contacts, tape.kind(terrain), max_rows=max_rows,
-                             **({"motor": True} if motor is not None else {}))
-               + header(m) + source.DEVICE + _ter.step_source(step.STEP_DEVICE + step.STEP_KERNEL, terrain, m)
+               + _ter.defer_header(_ter.header(step.step_header(m, max_contacts, max_rows), m, terrain), m, terrain,
+                                   tdefer)
+               + tape.header(m, max_contacts, tape.kind(terrain), max_rows=max_rows, motor=motor is not None, bam=bam,
+                             params=params, terrain_build=terrain)
+               + header(m) + source.DEVICE + _ter.step_source(step.STEP_DEVICE + step.STEP_KERNEL, terrain, m, tdefer)
                + _ter.adjoint_source(adjoint_contact.source(m) + ADJ_DEVICE + ADJ_KERNEL, terrain))
     from nablaengine.forest_engine import midphase
     src = midphase.apply(src, m)
@@ -1638,7 +1658,15 @@ def cuda_source(m, max_contacts=None, terrain=None, max_rows=None, params=None, 
     elif noslip_pairs is not None:
         raise ValueError("noslip_pairs: the model has no noslip (opt.noslip_iterations is 0)")
     if terrain is not None:
-        src = _ter.coop_hooks(_ter.box_geom_hooks(src, m, terrain))
+        src = _ter.coop_hooks(_ter.box_geom_hooks(src, m, terrain, tdefer))
+        if tdefer:
+            src = _ter.twit_engine(src, m, terrain)
+    fbam = None
+    if bam is not None:
+        from nablaengine._optional import BAM, load
+        fbam = load("nablaengine.forest_engine", BAM, "bam_hooks")
+        fbam.check(m)
+        src = fbam.engine(src, bam, m.nv)
     if params:
         from nablaengine.forest_engine import terrain as _ter
         src = world_params.apply(src, m, params, "engine",
@@ -1650,12 +1678,9 @@ def cuda_source(m, max_contacts=None, terrain=None, max_rows=None, params=None, 
         src = _sur.apply(src, m, params)
         if noslip.enabled(m):
             src = noslip.surrogate_hooks(src)
-    if bam is not None:
-        from nablaengine._optional import BAM, load
-        fbam = load("nablaengine.forest_engine", BAM, "bam_hooks")
-        fbam.check(m)
-        src = fbam.engine(src, bam, m.nv)
-        src = fbam.c2(src, m)
+    if fbam is not None:
+        src = fbam.c2(src, m, params)
+        src = fbam.params(src, params)
     from nablaengine.g1_engine import exact_replay
     src = exact_replay.apply(src, m)
     from nablaengine.forest_engine import replay_guard
@@ -1664,6 +1689,8 @@ def cuda_source(m, max_contacts=None, terrain=None, max_rows=None, params=None, 
     src = root_spread.apply(src, m)
     from nablaengine.forest_engine import nb64, nb128, nv128
     src = nb128.apply(nv128.apply(nb64.apply(src, m), m), m)
+    from nablaengine.forest_engine import tree_origin
+    src = tree_origin.apply(src, m)
     from nablaengine.forest_engine import kdof64
     src = kdof64.apply(src, m)
     from nablaengine.forest_engine import chol_blk
@@ -1672,6 +1699,13 @@ def cuda_source(m, max_contacts=None, terrain=None, max_rows=None, params=None, 
     src = tree_chol.apply(src, m)
     from nablaengine.forest_engine import reuse_small
     src = reuse_small.apply(src, m)
+    from nablaengine.forest_engine import zone_stop
+    src = zone_stop.apply(src, m)
+    from nablaengine.forest_engine import newton_ls
+    src = newton_ls.apply(src, m)
+    from nablaengine.forest_engine import contact_refresh
+    contact_refresh.check(m, terrain, noslip.enabled(m), defer=step.has_defer(m))
+    src = contact_refresh.apply(src, m)
     from nablaengine.forest_engine import world_forces
     src = world_forces.engine(src, m, params)
     from nablaengine.forest_engine import body_params
@@ -1687,8 +1721,25 @@ def cuda_source(m, max_contacts=None, terrain=None, max_rows=None, params=None, 
     from nablaengine.forest_engine import solref
     src = solref.apply(src, m)
     from nablaengine.forest_engine import free_gyro
-    src = free_gyro.apply(src, m)
-    return margin.engine(src, m)
+    src = free_gyro.apply(src, m, params)
+    from nablaengine.forest_engine import fluid
+    src = fluid.apply(src, m, bam)
+    src = margin.engine(src, m)
+    from nablaengine.forest_engine import diagexact
+    if diagexact.enabled(m):
+        diagexact.check_build(params, terrain, bam, surrogate, motor)
+    src = diagexact.apply(src, m)
+    if params and "object_pool" in params.fields:
+        from nablaengine.forest_engine import object_pool
+        src = object_pool.engine(src, m, params)
+    from nablaengine.forest_engine import mimic
+    src = mimic.apply(src, m)
+    from nablaengine.features import threading
+    src = threading.run(src)
+    src = tape.render_pads(src, m, max_contacts, tape.kind(terrain), max_rows, motor is not None, bam, params,
+                           terrain)
+    from nablaengine.features import accessors
+    return accessors.finish(src) if render else src
 
 
 def auto_stage(m):
@@ -1738,4 +1789,9 @@ def engine_constants(m, foot_pairs, com_body=None, terrain=None):
     if mc is not None:
         consts = np.concatenate([consts, mc[0]])
         lays += mc[1]
+    from nablaengine.forest_engine import fluid
+    flc = fluid.constants(m)
+    if flc is not None:
+        consts = np.concatenate([consts, flc[0]])
+        lays += flc[1]
     return consts, lays, sizes

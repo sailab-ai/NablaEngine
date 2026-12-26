@@ -116,6 +116,12 @@ DEVICE = r"""
 #endif
 #define DST_EPA_V (4 + DST_EPA_ITERATIONS)
 #define DST_EPA_F (4 + 2 * DST_EPA_ITERATIONS + 8)
+// the slot cull's margin (dst_slot): a pair is skipped when its bounding spheres' gap |c1 - c2| - r1 - r2 exceeds the
+// slot's best distance so far by more than DST_CULL_ABS + DST_CULL_REL (|c1 - c2| + r1 + r2). The convex distance is at
+// least the gap; GJK approaches it from above and EPA's depth from below (the signed distance from above), so a
+// float32 result below the gap is a rounding of the geometry's scale, ~1e-6 of it: the margins are 10-100x that
+#define DST_CULL_ABS 1e-5f
+#define DST_CULL_REL 1e-4f
 #define DST_GJK_EPS 1e-6f  // GJK's relative stop: |v|^2 - v.w <= eps |v|^2
 
 struct HGeom { float c[3], R[9], s[3]; int type, mesh, cache; };
@@ -151,6 +157,17 @@ __device__ __forceinline__ void dst_geom(const S& s, int g, HGeom& G) {
   G.type = c_hq_type[g]; G.mesh = c_hq_mesh[g]; G.cache = 0;
 }
 __device__ __forceinline__ float dst_radius(const HGeom& G) { return (G.type == 1 || G.type == 2) ? G.s[0] : 0.f; }
+// a bounding radius of the geom about its centre G.c (the cull below): from the geom's own sizes (so a per-world size,
+// object_size / object_pool, is the world's), the table's MuJoCo geom_rbound for meshes, planes and the terrain (1e30)
+__device__ __forceinline__ float dst_bound(const HGeom& G, int g) {
+  const float* z = G.s;
+  if (G.type == 1) return z[0];
+  if (G.type == 2) return z[0] + z[1];
+  if (G.type == 3) return sqrtf(z[0] * z[0] + z[1] * z[1] + z[2] * z[2]);
+  if (G.type == 5) return sqrtf(z[0] * z[0] + z[1] * z[1]);
+  if (G.type == 6) return fmaxf(z[0], fmaxf(z[1], z[2]));
+  return c_hq_rb[g];
+}
 // the box face at a closest point (dist_query.FACE_*): o is the box's outward unit normal there (world; the
 // direction to the other geom, the contact normal), its box-frame component of largest magnitude names the face:
 // 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z (edges and corners: the face the other geom lies most in front of; an exact tie
@@ -588,9 +605,10 @@ __device__ void dst_fk(DstS& s, const float* qpos, const float* com, int w, int 
     for (int k = 0; k < 3; k++) { s.X[0][k] = s.W[0][k] = s.V[0][k] = s.AL[0][k] = 0.f; s.A[0][k] = -c_grav[k]; }
   }
   __syncwarp();
-  const int b = lane, dpt = b < NB ? c_depth[b] : -1, p = b < NB ? c_parent[b] : 0;
   for (int L = 1; L <= MAXD; L++) {  // as adjoint.py adj_poses (zero velocity and acceleration)
-    if (dpt == L) {
+    for (int b = lane; b < NB; b += 32) {  // (bodies lane, lane + 32, ...: models with more than 32 bodies)
+      if (c_depth[b] != L) continue;
+      const int p = c_parent[b];
       const float *Qp = s.Q[p], *Xp = s.X[p];
 #if NFIX
       if (c_fixb[b] >= 0) { Qp = s.fixq[c_fixb[b]]; Xp = s.fixx[c_fixb[b]]; }
@@ -608,6 +626,15 @@ __device__ float dst_slot(const DstS& s, int k, float* p1, float* p2, float* n, 
   for (int i = c_hs_start[k]; i < c_hs_start[k + 1]; i++) {
     float a1[3], a2[3], an[3];
     const int g1 = c_hp_g[2 * i], g2 = c_hp_g[2 * i + 1];
+    if (d < 3.4e38f) {  // a pair whose bounding spheres lie farther than the slot's best cannot be its first minimum
+      HGeom A, B;
+      dst_geom(s, g1, A);
+      dst_geom(s, g2, B);
+      float e[3];
+      for (int c = 0; c < 3; c++) e[c] = B.c[c] - A.c[c];
+      const float dc = sqrtf(hq_dot(e, e)), rs = dst_bound(A, g1) + dst_bound(B, g2);
+      if (dc - rs > d + DST_CULL_ABS + DST_CULL_REL * (dc + rs)) continue;
+    }
     const float di = dst_distance(s, g1, g2, a1, a2, an);
     if (di < d) {
       d = di;
@@ -672,8 +699,10 @@ __global__ void __launch_bounds__(32 * DST_WPB) k_dst_query_vjp(int nw, const fl
     s.sb[k][0] = b1; s.sb[k][1] = b2;
   }
   __syncwarp();
-  const bool body = lane >= 1 && lane < NB;
-  const int rb = body ? lane : 1, jt = JT_OF(rb);
+  float* o = gq + (size_t)w * NQ;
+  for (int h = 0; h < (NB + 31) / 32; h++) {  // (the bodies lane + 32 h: models with more than 32 bodies)
+  const bool body = lane + 32 * h >= 1 && lane + 32 * h < NB;
+  const int rb = body ? lane + 32 * h : 1, jt = JT_OF(rb);
   float zl[3][3], G[6] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
   dst_axes(s, rb, jt, zl);
   if (body)
@@ -681,7 +710,6 @@ __global__ void __launch_bounds__(32 * DST_WPB) k_dst_query_vjp(int nw, const fl
       if ((c_ancmask[s.sb[k][0]] >> rb) & 1u) dst_cols_dot(jt, zl, s.X[rb], s.sp[k], s.sp[k] + 6, G);
       if ((c_ancmask[s.sb[k][1]] >> rb) & 1u) dst_cols_dot(jt, zl, s.X[rb], s.sp[k] + 3, s.sp[k] + 9, G);
     }
-  float* o = gq + (size_t)w * NQ;
   if (body) {
     const int qa = c_qadr[rb];
     if (jt != JFREE) {
@@ -693,6 +721,7 @@ __global__ void __launch_bounds__(32 * DST_WPB) k_dst_query_vjp(int nw, const fl
       qmul(s.q + qa + 3, gg, t);
       for (int k = 0; k < 4; k++) o[qa + 3 + k] = 2.f * t[k];
     }
+  }
   }
 }
 """

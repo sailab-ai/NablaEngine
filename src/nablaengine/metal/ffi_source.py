@@ -47,11 +47,19 @@ def metal_source(m, foot_pairs=None, com_body=None, **options):
     src = engine + LOADER_HEAD + load + LOADER_TAIL
     defs = [d for d in defines[name] if not d.startswith(("-DDK_ADJ_CLAMP_KV=", "-DDK_ADJ_NORMAL="))]
     E = engines.modules(m)
+    from nablaengine import features
+    lay = features.layout(m, terrain=options.get("terrain"), params=options.get("params"), bam=options.get("bam"),
+                          motor=options.get("motor"), max_contacts=options.get("max_contacts"),
+                          max_rows=options.get("max_rows"), contact_forces=options.get("contact_forces", False),
+                          capacity_diag=options.get("capacity_diag", False), foot_pairs=foot_pairs)
     meta = dict(nq=m.nq, nv=m.nv, nu=m.nu, nbody=m.nbody, maxcon=_define(engine, "MAXCON"), nefc=_define(engine, "NEFC"),
                 rec_words=_define(engine, "REC_WORDS"),
-                com_words=sum(w for _, w in jax_ffi.com_layout(m, options.get("terrain"), options.get("params")).values()),
+                com_words=lay.com_words, gu_words=lay.gu_words, gu_layout={k: list(v) for k, v in lay.gu().items()},
+                act_words=lay.act_words,
                 terrain=options.get("terrain") is not None,
                 con_words=jax_ffi.con_words(m, options.get("contact_forces", False)), bam=False,
+                contact_info=jax_ffi.contact_info(m, options.get("contact_forces")),
+                info_words=6 if options.get("capacity_diag") else 4, contact_grad=bool(options.get("contact_grad")),
                 nconst=len(consts), timestep=float(m.opt.timestep), engine=E.name,
                 kinematics="k_kin(" in engine)
     return src, consts, defs, meta

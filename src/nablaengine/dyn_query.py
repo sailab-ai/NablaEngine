@@ -180,17 +180,18 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(DqJacVjp, jac_vjp_impl,
 """
 
 
-def _resolve(model, foot_pairs, com_body, params):
+def _resolve(model, foot_pairs, com_body, params, backend="cuda"):
     from nablaengine import engines, jax_ffi
-    from nablaengine.forest_engine import step as fstep, world_params
+    from nablaengine.forest_engine import world_params
     from nablaengine.params import as_params
     if model is not None and foot_pairs is None:
         foot_pairs = []
     m, fp, com = jax_ffi._model(None, model, foot_pairs, com_body)
     params = as_params(params)
     engines.require_forest(m, com, "dyn_query.init", fp)
-    if fstep.fixture_groups(m):
-        raise ValueError("nablaengine.dyn_query: models with per-world fixture placements are not supported")
+    from nablaengine import compat
+    compat.check(compat.features(m, interface="dyn_query", backend=backend, params=params, env=False),
+                 "nablaengine.dyn_query")
     if params:
         world_params.check(m, params, fp, com)
     return m, fp, com, params
@@ -204,7 +205,7 @@ def library_sources(m, com_body=None, params=None, ffi=True, pw_off=3):
     units, defines = {UNIT: src}, {UNIT: []}
     if ffi:
         defs = [f"#define {k} {v}" for k, v in (("NQ", m.nq), ("NV", m.nv), ("NB", m.nbody), ("NCONST", len(consts)),
-                                                  ("COMW", pw_off + (params.width(m.nv) if params else 0)))]
+                                                  ("COMW", _comw(m, params, pw_off)))]
         units["dk_ffi.cu"] = FFI.replace("@DEFINES@", "\n".join(defs))
         defines["dk_ffi.cu"] = []
     return units, consts, defines
@@ -219,6 +220,12 @@ def _build(m, com_body, params, ffi, arch, include, prefix, pw_off=3):
     return dict(path=str(path), built=built, key=key, consts=consts)
 
 
+def _comw(m, params, pw_off=3):
+    from nablaengine import features
+    p = features.layout(m, params=params, forest=True, domains=("com",)).find("com", "params")
+    return int(pw_off) + (p.width if p is not None else 0)
+
+
 def _check_sizes(lib, m, comw):
     sz = np.zeros(6, np.int64)
     lib.dq_sizes(ctypes.c_void_p(sz.ctypes.data))
@@ -227,7 +234,7 @@ def _check_sizes(lib, m, comw):
 
 
 def _default_com(m, com_body, params, pw_off=3):
-    row = np.zeros(pw_off + (params.width(m.nv) if params else 0), np.float32)
+    row = np.zeros(_comw(m, params, pw_off), np.float32)
     if params:
         import mujoco
         lay = params.layout(m.nv)
@@ -255,7 +262,7 @@ def _default_com(m, com_body, params, pw_off=3):
 
 def _info(m, fp, com, params, b, sizeof, pw_off=3):
     return dict(path=b["path"], key=b["key"], built=b["built"], nq=m.nq, nv=m.nv, nbody=m.nbody, com_body=com,
-                com_words=pw_off + (params.width(m.nv) if params else 0), params=params.key() if params else None,
+                com_words=_comw(m, params, pw_off), params=params.key() if params else None,
                 foot_pairs=[int(p) for p in fp], sizeof_state=sizeof)
 
 
@@ -311,7 +318,7 @@ def init(model=None, foot_pairs=None, com_body=None, params=None, pw_off=3, com_
         c = np.ascontiguousarray(b["consts"], np.float32)
         if lib.dq_set_constants(c.ctypes.data, len(c)):
             raise RuntimeError("nablaengine.dyn_query: dq_set_constants failed")
-        sizeof = _check_sizes(lib, m, pw_off + (params.width(m.nv) if params else 0))
+        sizeof = _check_sizes(lib, m, _comw(m, params, pw_off))
         targets = {}
         for kind, sym in (("dyn", "DqDyn"), ("jac", "DqJac"), ("jac_vjp", "DqJacVjp"), ("kin", "DqKin"),
                           ("kin_vjp", "DqKinVjp")):
@@ -509,9 +516,9 @@ def torch_init(device=None, model=None, foot_pairs=None, com_body=None, params=N
     """The query library for PyTorch (ctypes entries on torch's current stream; no FFI unit, no jax needed): arguments
     as init(); device: the CUDA device (default the current one)."""
     import torch
-    from nablaengine import cuda
+    from nablaengine import _backend, cuda
     with _LOCK:
-        m, fp, com, params = _resolve(model, foot_pairs, com_body, params)
+        m, fp, com, params = _resolve(model, foot_pairs, com_body, params, _backend.name())
         pw_off = pw_offset(m, params, com_layout, pw_off)
         if _T:
             if _T["consts_hash"] != _hash(m, com, params) or _T["info"]["pw_off"] != pw_off:
@@ -529,7 +536,7 @@ def torch_init(device=None, model=None, foot_pairs=None, com_body=None, params=N
         lib.dq_dynamics.argtypes = [P, ctypes.c_int, P, P, P, P, P]
         lib.dq_jacobian.argtypes = [P, ctypes.c_int, ctypes.c_int, P, P, P, P, P]
         lib.dq_jacobian_vjp.argtypes = [P, ctypes.c_int, ctypes.c_int, P, P, P, P, P, P, P]
-        sizeof = _check_sizes(lib, m, pw_off + (params.width(m.nv) if params else 0))
+        sizeof = _check_sizes(lib, m, _comw(m, params, pw_off))
         lib.dq_kinematics.argtypes = [P, ctypes.c_int] + [P] * 8
         lib.dq_kinematics_vjp.argtypes = [P, ctypes.c_int] + [P] * 12
         info = dict(_info(m, fp, com, params, b, sizeof, pw_off), pw_off=pw_off)

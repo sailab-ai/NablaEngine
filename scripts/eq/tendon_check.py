@@ -40,6 +40,13 @@ __global__ void k_rows(int nw, const float* qpos, const float* qvel, float* out,
       float* q = o + 1 + 6 * n++;
       q[0] = 8; q[1] = e; q[2] = 0; q[3] = et_pos(s.qpos, e); q[4] = s.efc_D[r]; q[5] = s.efc_aref[r];
     }
+#ifdef NTF
+    for (int k = 0; k < NTF; k++) {  // the tendon frictionloss rows (kind 9)
+      const int r = s.nefc_dof + NEQR - NTF + k;
+      float* q = o + 1 + 6 * n++;
+      q[0] = 9; q[1] = k; q[2] = 0; q[3] = 0.f; q[4] = s.efc_D[r]; q[5] = s.efc_aref[r];
+    }
+#endif
     for (int r = s.nefc_dof + NEQR; r < s.nefc && s.efc_kind[r] == 7; r++) {
       const int l = s.efc_a[r];
       float* q = o + 1 + 6 * n++;
@@ -85,8 +92,8 @@ LOAD_CONSTS
 
 
 def engine_rows(m, q, v, work):
-    """The engine's tendon rows per state: [(kind, index, side, pos, D, aref)] (kind 8: tendon equality index; 7: the
-    limited tendon's index and side +1 lower / -1 upper)."""
+    """The engine's tendon rows per state: [(kind, index, side, pos, D, aref)] (kind 8: tendon equality index; 9: the
+    frictionloss tendon's index; 7: the limited tendon's index and side +1 lower / -1 upper)."""
     from nablaengine import cuda
     from nablaengine.forest_engine import adjoint, host, tendon
     nmax = tendon.nrows_max(m)
@@ -108,7 +115,8 @@ def engine_rows(m, q, v, work):
 
 def c_rows(m, q, v):
     """MuJoCo C's tendon rows per state: [(kind, index, side, pos - margin, D, aref)] in the engine's order (tendon
-    equalities in equality order, then the limit rows by (limited tendon, lower before upper))."""
+    equalities in equality order, the frictionloss rows in tendon order, then the limit rows by (limited tendon, lower
+    before upper))."""
     from nablaengine.forest_engine import tendon
     jac0 = int(m.opt.jacobian)
     m.opt.jacobian = mujoco.mjtJacobian.mjJAC_DENSE
@@ -127,6 +135,12 @@ def c_rows(m, q, v):
                 assert len(r) == 1
                 r = r[0]
                 rows.append((8, k, 0, d.efc_pos[r], d.efc_D[r], d.efc_aref[r]))
+            fr = tendon.friction(m)
+            for k, t in enumerate(fr):
+                r = np.nonzero((d.efc_type == mujoco.mjtConstraint.mjCNSTR_FRICTION_TENDON) & (d.efc_id == t))[0]
+                assert len(r) == 1
+                r = r[0]
+                rows.append((9, k, 0, d.efc_pos[r], d.efc_D[r], d.efc_aref[r]))
             lr = np.nonzero(d.efc_type == mujoco.mjtConstraint.mjCNSTR_LIMIT_TENDON)[0]
             tl = []
             for r in lr:
@@ -179,6 +193,8 @@ def main():
     ap.add_argument("--no-fluid", action="store_true", help="connect_check.py's option")
     ap.add_argument("--drop-spatial", action="store_true", help="connect_check.py's option")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--vel-scale", type=float, default=1.0,
+                    help="scale the corpus' qvel (small values: frictionloss rows on their quadratic piece)")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
     cv = cc.load(a.model, None, a.no_fluid, a.uniform_limits, a.drop_spatial)
@@ -189,12 +205,13 @@ def main():
     rep = dict(model=os.path.relpath(Path(a.model).resolve(), Path(__file__).resolve().parents[2]), nv=int(m.nv),
                nbody=int(m.nbody), ntendon=int(m.ntendon), tendon_eqs=len(tendon.tendon_eqs(m)),
                limited_tendons=len(tendon.limited(m)), passive_tendons=len(tendon.passive(m)),
-               armature_tendons=len(tendon.armature(m)), joint_eqs=len(equality.rows(m)),
+               armature_tendons=len(tendon.armature(m)), frictionloss_tendons=len(tendon.friction(m)), joint_eqs=len(equality.rows(m)),
                connects=len(equality.connects(m)), spans_trees=tendon.spans_trees(m), notes=cv.notes,
                integrator=mujoco.mjtIntegrator(int(m.opt.integrator)).name, substeps=S, mujoco=mujoco.__version__,
                seed=a.seed, tendon_dofs=td, uniform_limits=a.uniform_limits, no_fluid=a.no_fluid,
-               tendon_actuators=len(tendon.actuators(m)))
+               tendon_actuators=len(tendon.actuators(m)), vel_scale=a.vel_scale)
     q, v, u = cc.corpus(mo, a.states, a.seed)
+    v = (v * np.float32(a.vel_scale)).astype(np.float32)
     info = cc.engine_init(m)
     qe, ve, ae = (np.asarray(x, np.float64) for x in cc.engine_step(m, info, q, v, u, substeps=S))
     qc, vc, ac = c_step(mo, q, v, u, S)
@@ -202,14 +219,18 @@ def main():
     rep["forward_vs_C"] = dict(qpos=f(qe, qc), qvel=f(ve, vc), qacc=f(ae, ac), qvel_tendon_dofs=f(ve, vc, td),
                                qacc_tendon_dofs=f(ae, ac, td))
     dd = mujoco.MjData(mo)
-    ncon, nlim = [], []
+    ncon, nlim, fst = [], [], {}
     for w in range(len(q)):
-        dd.qpos[:] = q[w]
+        dd.qpos[:] = q[w]; dd.qvel[:] = v[w]; dd.ctrl[:] = u[w]
         mujoco.mj_forward(mo, dd)
         ncon.append(dd.ncon)
         nlim.append(int((dd.efc_type == mujoco.mjtConstraint.mjCNSTR_LIMIT_TENDON).sum()))
+        for r in np.nonzero(dd.efc_type == mujoco.mjtConstraint.mjCNSTR_FRICTION_TENDON)[0]:
+            k = mujoco.mjtConstraintState(int(dd.efc_state[r])).name
+            fst[k] = fst.get(k, 0) + 1
     rep["contacts_mean"] = float(np.mean(ncon))
     rep["tendon_limit_rows_mean"] = float(np.mean(nlim))
+    rep["tendon_frictionloss_row_states_C"] = fst
     with tempfile.TemporaryDirectory(prefix="tendon_check_") as work:
         er = engine_rows(m, q, v, work)
         cr = c_rows(mo, q.astype(np.float64), v.astype(np.float64))

@@ -724,4 +724,5 @@ def cuda_source(m, com_body=None, params=None, pw_off=3):
                 raise RuntimeError(f"dyn_query: body_inertial kernel anchor found {kern.count(a)} times: {a[:60]!r}")
             kern = kern.replace(a, b)
     src = header(m, maxd, params, pw_off) + device(params) + kern.replace("@LOAD_CONSTS@", load)
-    return src, consts
+    from nablaengine.forest_engine import tree_origin
+    return tree_origin.apply_dyn(src, m), consts

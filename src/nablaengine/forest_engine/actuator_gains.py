@@ -1,6 +1,5 @@
 """Per-world actuator gains (PhysicsParams fields actuator_kp, actuator_kv) in the forest engine's text, applied by
 world_params.apply_params on a parameter build that has one of them (other builds: the text unchanged)."""
-import re
 
 FIELDS = ("actuator_kp", "actuator_kv")
 STATE_PTR = "  const float* dampw;\n"
@@ -29,7 +28,7 @@ ADJ_STATE_NEW = ADJ_STATE + "  float ua[NU];  // the record's clamped ctrl (fore
 ADJ_REC = "  if (lane < (NEFC + 31) / 32) s.zone[lane] = __float_as_uint(__ldcs(rec + OFF_ZONE + lane));\n"
 ADJ_REC_NEW = ("  for (int i = lane; i < NU; i += 32) s.ua[i] = __ldcs(rec + OFF_UACT + i);  // (forest_engine.actuator_gains)\n"
                + ADJ_REC)
-ADJ_P = "    s.Pv[i] += c_kv[i] * (DK_ADJ_CLAMP_KV ? lt : s.lam[i]);\n"
+ADJ_P = "    s.Pv[i] += @@acc:act_kv(i)@@ * (DK_ADJ_CLAMP_KV ? lt : s.lam[i]);\n"
 ADJ_P_NEW = ADJ_P + """    {  // the world's gains (forest_engine.actuator_gains): f = kp (u - q) - kv qdot; implicitfast's h kv in Q
       if (PW_AKP >= 0) s.gpw[(PW_AKP >= 0 ? PW_AKP : 0) + a] += (AKP_U(a) - s.q[DQADR(i)]) * lt;
       if (PW_AKV >= 0) {
@@ -46,13 +45,13 @@ ADJ_P_NEW = ADJ_P + """    {  // the world's gains (forest_engine.actuator_gains
       }
     }
 """
-ADJ_FADE = "      s.Pv[i] += c_kv[i] * fb;\n"
+ADJ_FADE = "      s.Pv[i] += @@acc:act_kv(i)@@ * fb;\n"
 ADJ_FADE_NEW = ADJ_FADE + ("      if (PW_AKP >= 0) s.gpw[(PW_AKP >= 0 ? PW_AKP : 0) + a] += (AKP_U(a) - s.q[DQADR(i)]) * fb;"
                            "  // (forest_engine.actuator_gains)\n"
                            "      if (PW_AKV >= 0) s.gpw[(PW_AKV >= 0 ? PW_AKV : 0) + a] += -s.v[i] * fb;\n")
-READS = {"c_kp[i]": {"implicitfast": 7, "euler": 7, "explicit": 7},
-         "c_kq[i]": {"implicitfast": 4, "euler": 4, "explicit": 4},
-         "c_kv[i]": {"implicitfast": 12, "euler": 8, "explicit": 8}}
+READS = {"act_kp": {"implicitfast": 7, "euler": 7, "explicit": 7},
+         "act_kq": {"implicitfast": 4, "euler": 4, "explicit": 4},
+         "act_kv": {"implicitfast": 12, "euler": 8, "explicit": 8}}
 
 
 def active(params):
@@ -133,6 +132,12 @@ def _count(src, a, n, what):
                            f"{n if n is not None else '>= 1'}")
 
 
+def _load(src, n):
+    from nablaengine.features import hooks
+    return hooks.put(src, "world.load", LOAD_NEW[len(LOAD):], hooks.rank("world.load", "actuator_gains.ptr"), n,
+                     "actuator_gains")
+
+
 def apply(src, m, params, part, integ):
     """src with the per-world gain edits (params has one of FIELDS; part "engine" or "host": world_params' parts,
     after its own edits and floss's; integ: model_hooks.integrator's choice for the build). The kinematics are
@@ -142,44 +147,41 @@ def apply(src, m, params, part, integ):
     kp, kv = "actuator_kp" in params.fields, "actuator_kv" in params.fields
     if part == "host":
         _count(src, LOAD, None, "the parameters' load")
-        src = src.replace(LOAD, LOAD_NEW)
+        src = _load(src, None)
         if kv:
-            _count(src, SPLIT_COPY, 1, "k_pre's Hand copy")
-            _count(src, SPLIT_PTR, 1, "k_post's Hand pointers")
-            src = src.replace(SPLIT_COPY, SPLIT_COPY_NEW).replace(SPLIT_PTR, SPLIT_PTR_NEW)
+            from nablaengine.features import hooks
+            src = hooks.put_inline(src, "split.to_hand.dof", SPLIT_COPY_NEW[len(SPLIT_COPY):],
+                                   hooks.rank("split.to_hand.dof", "actuator_gains.akvw"), 1, "actuator_gains")
+            src = hooks.put_inline(src, "split.from_hand.ptr", SPLIT_PTR_NEW[len(SPLIT_PTR):],
+                                   hooks.rank("split.from_hand.ptr", "actuator_gains.akvw"), 1, "actuator_gains")
         return src
     lay = params.layout(m.nv)
     off = lambda f: lay[f][0] if f in lay else -1
-    for a, b, n, what in ((STATE_PTR, STATE_PTR_NEW, 3, "the states' dampw"), (LOAD, LOAD_NEW, 1, "the adjoint's load"),
-                          (ADJ_P, ADJ_P_NEW, 1, "adj_compose's actuator terms"),
+    _count(src, LOAD, 1, "the adjoint's load")
+    src = _load(src, 1)
+    from nablaengine.features import hooks
+    src = hooks.put_members(src, ("Sim.members", "SimP.members", "Adj.members"), STATE_PTR_NEW[len(STATE_PTR):],
+                            "actuator_gains.ptr")
+    for a, b, n, what in ((ADJ_P, ADJ_P_NEW, 1, "adj_compose's actuator terms"),
                           (ADJ_FADE, ADJ_FADE_NEW, 1, "adj_compose's fading block")):
         _count(src, a, n, what)
         src = src.replace(a, b)
     if kv:
-        for a, b, n, what in ((NT_PTR, NT_PTR_NEW, 1, "SimNT's dampw"), (HAND, HAND_NEW, 1, "Hand's dampw")):
-            _count(src, a, n, what)
-            src = src.replace(a, b)
+        for a, b, slots in ((NT_PTR, NT_PTR_NEW, ("SimNT.hand",)), (HAND, HAND_NEW, ("Hand.members",))):
+            src = hooks.put_members(src, slots, b[len(a):], "actuator_gains.ptr")
     if kp:
         for a, b, n, what in ((FWD_U, FWD_U_NEW, 1, "substep_pre's clamped ctrl"),
                               (FWD_PAD, FWD_PAD_NEW, 1, "substep_pre's clamp-mask record"),
                               (ADJ_STATE, ADJ_STATE_NEW, 1, "Adj's clamp mask"), (ADJ_REC, ADJ_REC_NEW, 1, "A0's zones")):
             _count(src, a, n, what)
             src = src.replace(a, b)
-        mt = re.search(r"^#define REC_WORDS (\d+)", src, re.M)
-        if mt is None or len(re.findall(r"^#define REC_WORDS ", src, re.M)) != 1:
-            raise RuntimeError("forest_engine.actuator_gains: the tape's REC_WORDS")
-        pads = re.findall(r"REC_WORDS - OFF_\w+", src)
-        if not pads:
-            raise RuntimeError("forest_engine.actuator_gains: the record's last block (REC_WORDS - OFF_*) not found")
-        src = re.sub(r"REC_WORDS - (OFF_\w+)", r"OFF_UACT - \1", src)
-        old, w = int(mt.group(1)), tape_words(m, params)
-        src = src.replace(mt.group(0), f"#define OFF_UACT {old}  // the clamped ctrl per actuator "
-                                       f"(forest_engine.actuator_gains), UACT_WORDS words\n"
-                                       f"#define UACT_WORDS {w}\n#define REC_WORDS {old + w}", 1)
-    for name, new, on in (("c_kp[i]", "AKP(i)", kp), ("c_kq[i]", "AKP(i)", kp), ("c_kv[i]", "AKV(i)", kv)):
+        if src.count("#define OFF_UACT ") != 1:
+            raise RuntimeError("forest_engine.actuator_gains: the tape's uact block (OFF_UACT) not found once")
+    from nablaengine.features import accessors
+    for name, new, on in (("act_kp", "AKP({0})", kp), ("act_kq", "AKP({0})", kp), ("act_kv", "AKV({0})", kv)):
         if on:
-            _count(src, name, READS[name][integ], f"{name} ({integ})")
-            src = src.replace(name, new)
+            _count(src, accessors.acc(name, "i"), READS[name][integ], f"{name}(i) ({integ})")
+            src = accessors.override(src, name, new)
     return (f"#define PW_AKP {off('actuator_kp')}  // the world's actuator kp (forest_engine.actuator_gains)\n"
             f"#define PW_AKV {off('actuator_kv')}\n#define PW_AKV_Q {int(integ == 'implicitfast')}  // kv in Q\n"
             f"#define AKP_U(a) ({'s.ua[a]' if kp else '0.f'})\n" + MACROS + src)

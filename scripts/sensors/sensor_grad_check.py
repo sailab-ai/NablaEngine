@@ -355,8 +355,11 @@ def main():
     dj, gj, nj = jax_rays.cast(p, R, off, dirs, primals[0], primals[1], primals[2], maxd, cs, grad="first_order")
     dj0, gj0, _ = jax_rays.cast(p, R, off, dirs, primals[0], primals[1], primals[2], maxd, cs)
     u = rng.normal(0, 1, dj.shape).astype(np.float32)
-    gjax = jax.grad(lambda *x: jnp.sum(jax_rays.cast(*x[:4], *x[4:], maxd, cs, grad="first_order")[0] * u),
-                    argnums=(0, 1, 4, 5, 6))(p, R, off, dirs, *primals)
+    gfun = jax.jit(jax.grad(lambda *x: jnp.sum(jax_rays.cast(*x[:4], *x[4:], maxd, cs, grad="first_order")[0] * u),
+                            argnums=(0, 1, 4, 5, 6)))
+    gjax = gfun(p, R, off, dirs, *primals)
+    grad_repeat_bitwise = all(all(np.array_equal(np.asarray(x), np.asarray(y)) for x, y in zip(gjax, gfun(
+        p, R, off, dirs, *primals))) for _ in range(5))
     rob = robot_mesh.load(a.g1_mjcf, m, cache=a.cache)
     dev = torch.device("cuda")
     scene = SceneRays(dev, terrain=ter, floor_z=0.0, robot=rob, nbody=m.nbody)
@@ -373,12 +376,13 @@ def main():
                normal_bitwise=bool(np.array_equal(np.asarray(nj), nt.cpu().numpy())),
                jax_none_vs_first_order_bitwise=bool(np.array_equal(np.asarray(dj0), np.asarray(dj))),
                torch_none_vs_first_order_bitwise=bool(np.array_equal(dt0.cpu().numpy(), dt.detach().cpu().numpy())),
-               grad_rel_maxdiff={})
+               jax_grad_repeat_bitwise=bool(grad_repeat_bitwise), grad_rel_maxdiff={})
     for nm_, x, y in zip(("pos", "rot", "xpos", "xquat", "objects"), gjax, gtor):
         x = np.asarray(x, np.float64)
         par["grad_rel_maxdiff"][nm_] = float(np.abs(x - y).max() / max(np.abs(x).max(), 1e-30))
     out["parity"] = par
     ok = ok and par["dist_bitwise_jax_vs_torch"] and par["jax_none_vs_first_order_bitwise"] and \
+        par["jax_grad_repeat_bitwise"] and \
         par["torch_none_vs_first_order_bitwise"] and max(par["grad_rel_maxdiff"].values()) < 1e-5
 
     Bt = a.time_worlds

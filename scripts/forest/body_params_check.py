@@ -3,7 +3,7 @@ sole_thickness, PhysicsParams(invweight0="per_world"); forest_engine.body_params
 scripts/forest/models/g1box.xml (the G1 of fixtures/mjlab: capsule feet, 7 per foot; a free box with every robot geom
 and the floor paired with it; com_body the box); with --box2 before the command, a second free box "box2" (5 cm
 half-extents, 0.3 kg) paired with the box and the floor (box-box contacts; 33 bodies: the forest engine's >32-body
-code, which does not take these parameters yet).
+code, forest_engine.nb64, with these parameters).
 
 Variants: each world takes one of VARIANTS (box size and mass with the box's moments as a uniform box's, the masses /
 moments / COMs of the feet, wrists and torso link, the sole thickness). Per variant a MuJoCo model with those values

@@ -17,7 +17,7 @@ __device__ unsigned long long g_prof[NPROF];
 // tape: null, or nw * nsub records of REC_WORDS (tape.py), record w * nsub + k for world w and substep k
 __global__ void k_substep(int nw, const float* qpos, const float* qvel, const float* warm, const float* ctrl,
                           const float* fric, const float* com, int iterations, int nsub, float* oqpos, float* oqvel,
-                          float* owarm, int* info, float* ocon, float* tape) {
+                          float* owarm, int* info, float* ocon, float* tape/*@@site:act.decl.io*/) {
   extern __shared__ __align__(16) unsigned char dk_smem[];  // dynamic: struct Sim can exceed the 48 KB static limit
   Sim& s = *reinterpret_cast<Sim*>(dk_smem);
   // lane = threadIdx.x & 31, not threadIdx.x (also in k_pre, k_post, k_adjoint): the block is one warp, but the
@@ -33,6 +33,8 @@ __global__ void k_substep(int nw, const float* qpos, const float* qvel, const fl
   for (int i = lane; i < NQ; i += 32) s.qpos[i] = qpos[(size_t)w * NQ + i];
   for (int i = lane; i < NV; i += 32) { s.qvel[i] = qvel[(size_t)w * NV + i]; s.qacc[i] = warm[(size_t)w * NV + i]; }
   if (lane < 3) s.com[lane] = com[(size_t)w * COM_WORDS + lane];
+//@@hook world.load
+//@@end world.load
   load_fixtures(s, com, w, lane);
   if (lane == 0) { s.fric = fric[w]; s.unsupported = 0; }
 #ifdef DK_PROFILE
@@ -152,13 +154,15 @@ __global__ void k_substep(int nw, const float* qpos, const float* qvel, const fl
 #define CV_DEFER 1
 #endif
 #ifndef CVQ_PER_WORLD
-#define CVQ_PER_WORLD 64  // the queue's capacity per world (beyond: the pairs dropped, unsupported bit 4)
+#define CVQ_PER_WORLD 64  // the queue's capacity per world (step.cvq_per_world; one pool of nw * CVQ_PER_WORLD entries)
 #endif
+// queue a pair for k_ccd; false: the caller computes it (no queue, or the pool is full: then k_pre_a's own narrow
+// phase, the same contacts after sort_contacts)
 __device__ __forceinline__ bool cv_defer(SimP& s, int pair) {
   if (!s.cvq) return false;
   const int i = atomicAdd(s.cvn, 1);
-  if (i < s.cvcap) s.cvq[i] = make_int2(s.world, pair);
-  else atomicOr(&s.unsupported, 4);
+  if (i >= s.cvcap) return false;
+  s.cvq[i] = make_int2(s.world, pair);
   return true;
 }
 #else
@@ -171,11 +175,13 @@ __device__ __forceinline__ bool cv_defer(SimP& s, int pair) {
 // the pre half of substep k for world w
 __device__ __forceinline__ void pre_world(SimP& s, Hand& g, int w, int lane, const float* qpos, const float* qvel,
                                           const float* ctrl, const float* fric, const float* com, int k, int nsub,
-                                          float* ocon, float* tape) {
+                                          float* ocon, float* tape/*@@site:act.decl.in*/) {
   if (threadIdx.x < 32) {  // (DK_PRE2W: warp 0 loads; both warps run substep_pre; warp 0 stores)
   for (int i = lane; i < NQ; i += 32) s.qpos[i] = qpos[(size_t)w * NQ + i];
   for (int i = lane; i < NV; i += 32) s.qvel[i] = qvel[(size_t)w * NV + i];
   if (lane < 3) s.com[lane] = com[(size_t)w * COM_WORDS + lane];
+//@@hook world.load
+//@@end world.load
   load_fixtures(s, com, w, lane);
   if (lane == 0) {
     s.fric = fric[w];
@@ -211,7 +217,9 @@ __device__ __forceinline__ void pre_world(SimP& s, Hand& g, int w, int lane, con
 #endif
   if (threadIdx.x >= 32) return;
   int ncon = min(s.ncon, MAXCON);
-  for (int i = lane; i < NV; i += 32) { g.qsm[i] = s.qsm[i]; g.qacc0[i] = s.qacc0[i]; }
+  for (int i = lane; i < NV; i += 32) { g.qsm[i] = s.qsm[i]; g.qacc0[i] = s.qacc0[i];/*@@site:split.to_hand.dof*/ }
+//@@hook split.to_hand
+//@@end split.to_hand
   for (int c = lane; c < ncon; c += 32) {
     g.con_pair[c] = s.con_pair[c]; g.con_dim[c] = s.con_dim[c]; g.con_row[c] = s.con_row[c];
     g.con_nrow[c] = s.con_nrow[c]; g.con_nd[c] = s.con_nd[c]; g.con_mu[c] = s.con_mu[c];
@@ -239,7 +247,7 @@ template <class S>  // the post half of substep k for world w on its state s (Si
 __device__ __forceinline__ void post_world_on(S& s, const Hand& g, int w, int lane, const float* qpos,
                                               const float* qvel, const float* warm, int iterations, int k, int nsub,
                                               float* oqpos, float* oqvel, float* owarm, int* info, float* tape,
-                                              float* ocon, float (*fo)[3]) {
+                                              float* ocon, float (*fo)[3]/*@@site:act.decl.out*/) {
   const int ncon = min(g.ncon, MAXCON), nefc = g.nefc;
   float *q = oqpos + (size_t)w * NQ, *v = oqvel + (size_t)w * NV;  // implicitfast updates the outputs in place
   if (k == 0) {  // (from substep 1 on, the inputs are the outputs)
@@ -257,7 +265,9 @@ __device__ __forceinline__ void post_world_on(S& s, const Hand& g, int w, int la
   if (lane == 0) {
     s.ncon = g.ncon; s.nefc = nefc; s.nefc_dof = g.nefc_dof; s.unsupported = g.unsupported;
     s.min_nu_bits = g.min_nu_bits;
-    s.qpos = q; s.qvel = v; s.qsm = g.qsm; s.qacc0 = g.qacc0; s.con_mu = g.con_mu; s.efc_aref = g.efc_aref;
+    s.qpos = q; s.qvel = v; s.qsm = g.qsm;/*@@site:split.from_hand.ptr*/ s.qacc0 = g.qacc0; s.con_mu = g.con_mu; s.efc_aref = g.efc_aref;
+//@@hook split.from_hand
+//@@end split.from_hand
     s.con_pair = g.con_pair; s.con_J = g.con_J; s.con_dof = g.con_dof; s.con_mask = g.con_mask;
     s.kvoff = g.kvoff;
 #if DK_CLAMP_IMPLICIT == 2
@@ -293,15 +303,19 @@ __device__ __forceinline__ void post_world_on(S& s, const Hand& g, int w, int la
 __device__ __forceinline__ void post_world(unsigned char* smem, Hand& g, int w, int lane, const float* qpos,
                                            const float* qvel, const float* warm, int iterations, int k, int nsub,
                                            float* oqpos, float* oqvel, float* owarm, int* info, float* tape,
-                                           float* ocon) {
+                                           float* ocon/*@@site:act.decl.out*/) {
 #ifndef DK_SPLIT_ALL_BIG  // (debug: every world on the full-capacity state in global memory)
+#if SPLIT_NCON >= MAXCON && SPLIT_NEFC >= NEFC  // SimN is SimNfull: every world fits, one state path (the same
+  if (true)  // instantiation on shared and global memory faulted on sm_90 with MAXCON <= 32: docs/perf/row_split.md)
+#else
   if (min(g.ncon, MAXCON) <= SPLIT_NCON && g.nefc <= SPLIT_NEFC)
+#endif
     post_world_on(*reinterpret_cast<SimN*>(smem), g, w, lane, qpos, qvel, warm, iterations, k, nsub, oqpos, oqvel,
-                  owarm, info, tape, ocon, g.con_force);
+                  owarm, info, tape, ocon, g.con_force/*@@site:act.call.out*/);
   else
 #endif
     post_world_on(g.big, g, w, lane, qpos, qvel, warm, iterations, k, nsub, oqpos, oqvel, owarm, info, tape, ocon,
-                  g.con_force);
+                  g.con_force/*@@site:act.call.out*/);
 }
 
 // DK_SPLIT_ORDER's ordering memory (after the Hand records): counters cnt[SPLIT_MAXSUB][SPLIT_NBUCKET] (zero at the
@@ -355,6 +369,8 @@ __global__ void SPLIT_PRE_BOUNDS k_pre_a(int nw, const float* qpos, const float*
   for (int i = lane; i < NQ; i += 32) s.qpos[i] = qpos[(size_t)w * NQ + i];
   for (int i = lane; i < NV; i += 32) s.qvel[i] = qvel[(size_t)w * NV + i];
   if (lane < 3) s.com[lane] = com[(size_t)w * COM_WORDS + lane];
+//@@hook world.load
+//@@end world.load
   load_fixtures(s, com, w, lane);
   if (lane == 0) {
     s.fric = fric[w];
@@ -376,6 +392,8 @@ __global__ void SPLIT_PRE_BOUNDS k_pre_a(int nw, const float* qpos, const float*
     for (int t = 0; t < 3; t++) g.gx[i][t] = s.gx[i][t];
     for (int t = 0; t < 4; t++) g.gq[i][t] = s.gq[i][t];
   }
+//@@hook ccd.to_hand
+//@@end ccd.to_hand
   if (lane == 0) { g.ncon = s.ncon; g.min_nu_bits = s.min_nu_bits; g.unsupported = s.unsupported; }
 }
 
@@ -419,11 +437,11 @@ __global__ void k_ccd(const int2* cvq, const int* cvn, int cap, Hand* work, cons
 
 __global__ void SPLIT_PRE_BOUNDS k_pre(int nw, const float* qpos, const float* qvel, const float* ctrl,
                                        const float* fric, const float* com, int k, int nsub, Hand* work, float* ocon,
-                                       float* tape) {
+                                       float* tape/*@@site:act.decl.in*/) {
   extern __shared__ __align__(16) unsigned char dk_smem[];
   const int lane = threadIdx.x & 31, w = blockIdx.x;  // (& 31: see k_substep)
   if (w >= nw) return;
-  pre_world(*reinterpret_cast<SimP*>(dk_smem), work[w], w, lane, qpos, qvel, ctrl, fric, com, k, nsub, ocon, tape);
+  pre_world(*reinterpret_cast<SimP*>(dk_smem), work[w], w, lane, qpos, qvel, ctrl, fric, com, k, nsub, ocon, tape/*@@site:act.call.in*/);
   if (threadIdx.x >= 32) return;
 #if DK_SPLIT_ORDER
   if (lane == 0) {
@@ -437,7 +455,7 @@ __global__ void SPLIT_PRE_BOUNDS k_pre(int nw, const float* qpos, const float* q
 
 __global__ void SPLIT_POST_BOUNDS k_post(int nw, const float* qpos, const float* qvel, const float* warm,
                                          int iterations, int k, int nsub, Hand* work, float* oqpos, float* oqvel,
-                                         float* owarm, int* info, float* tape, float* ocon) {
+                                         float* owarm, int* info, float* tape, float* ocon/*@@site:act.decl.out*/) {
   extern __shared__ __align__(16) unsigned char dk_smem[];
   const int lane = threadIdx.x & 31;  // (& 31: see k_substep)
   int w = blockIdx.x;
@@ -449,7 +467,7 @@ __global__ void SPLIT_POST_BOUNDS k_post(int nw, const float* qpos, const float*
                        cnt + SPLIT_MAXSUB * SPLIT_NBUCKET + (size_t)(k & 1) * SPLIT_NBUCKET * nw, nw, w, lane);
   }
 #endif
-  post_world(dk_smem, work[w], w, lane, qpos, qvel, warm, iterations, k, nsub, oqpos, oqvel, owarm, info, tape, ocon);
+  post_world(dk_smem, work[w], w, lane, qpos, qvel, warm, iterations, k, nsub, oqpos, oqvel, owarm, info, tape, ocon/*@@site:act.call.out.wrap*/);
 }
 
 // work memory of dk_forward_split for nw worlds: nw records of struct Hand (and DK_SPLIT_ORDER's ordering memory)
@@ -472,7 +490,7 @@ static int dk_split_only = 0;  // timing experiments (engine_step_check.py): 1 /
 static inline cudaError_t dk_forward_split(cudaStream_t st, int nw, const float* qpos, const float* qvel,
                                            const float* warm, const float* ctrl, const float* fric, const float* com,
                                            int iterations, int nsub, float* oqpos, float* oqvel, float* owarm,
-                                           int* info, float* ocon, float* tape, void* work,
+                                           int* info, float* ocon, float* tape, /*@@site:act.decl.io.lead*/void* work,
                                            size_t smem_pre = sizeof(SimP), size_t smem_post = sizeof(SimN)) {
   Hand* hand = reinterpret_cast<Hand*>(work);
 #if DK_SPLIT_ORDER
@@ -498,12 +516,34 @@ static inline cudaError_t dk_forward_split(cudaStream_t st, int nw, const float*
 #endif
     if (dk_split_only != 2)
       k_pre<<<nw, PRE_THREADS, smem_pre, st>>>(nw, k ? oqpos : qpos, k ? oqvel : qvel, ctrl, fric, com, k, nsub, hand, ocon,
-                                      tape);
+                                      tape/*@@site:act.call.in*/);
     if (dk_split_only != 1)
       k_post<<<nw, 32, smem_post, st>>>(nw, k ? oqpos : qpos, k ? oqvel : qvel, k ? owarm : warm, iterations, k, nsub,
-                                        hand, oqpos, oqvel, owarm, info, tape, ocon);
+                                        hand, oqpos, oqvel, owarm, info, tape, ocon/*@@site:act.call.out*/);
   }
   return cudaGetLastError();
+}
+"""
+
+PROFILE_ENTRY = r"""
+extern "C" int dk_prof_read(unsigned long long* out, int clear) {
+  cudaError_t e = cudaMemcpyFromSymbol(out, g_prof, sizeof(g_prof));
+  if (e == cudaSuccess && clear) {
+    static unsigned long long z[NPROF];
+    e = cudaMemcpyToSymbol(g_prof, z, sizeof(g_prof));
+  }
+  return (int)e;
+}
+"""
+APROF_ENTRY = r"""
+// the same for the unit's k_adjoint (forest_engine.adjoint PROF_PHASES; the default adjoint variant's unit)
+extern "C" int dk_aprof_read(unsigned long long* out, int clear) {
+  cudaError_t e = cudaMemcpyFromSymbol(out, g_aprof, sizeof(g_aprof));
+  if (e == cudaSuccess && clear) {
+    static unsigned long long z[NAPROF];
+    e = cudaMemcpyToSymbol(g_aprof, z, sizeof(g_aprof));
+  }
+  return (int)e;
 }
 """
 

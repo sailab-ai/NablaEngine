@@ -57,40 +57,22 @@ _NOSLIP_FIELDS = (
 )
 
 
-def _table(m, max_contacts=None, max_rows=None, motor=False, terrain=False):
+def _layout(m, max_contacts=None, max_rows=None, motor=False, terrain=False, bam=None, params=None,
+            terrain_build=None):
     nc = max_contacts or step.maxcon(m)
-    nv, ntri = m.nv, m.nv * (m.nv + 1) // 2
     nlim = int(sum(m.jnt_limited[j] for j in range(m.njnt) if m.jnt_type[j] in (2, 3)))
-    assert nv <= 128 and m.npair < 65536 and nc <= 255 and step.nefc(nc, m, max_rows) < 1024 and (nlim < 64 or nv > 64), \
+    assert m.nv <= 128 and m.npair < 65536 and nc <= 255 and step.nefc(nc, m, max_rows) < 1024 and (nlim < 64 or m.nv > 64), \
         "field widths (pair 16 bits, ncon 8, nefc 10, nlim 6 bits)"
-    fields = _FIELDS
-    if step.clamp_implicit()[0] != 2:
-        fields = tuple(f for f in fields if f[0] != "kvw")
-    if not motor:
-        fields = tuple(f for f in fields if f[0] != "mslope")
-    from nablaengine.forest_engine import tendon as _ten
-    if _ten.applies(m) and _ten.spatial_build(m):
-        i = [f[0] for f in fields].index("qvel") + 1
-        from nablaengine.forest_engine import muscle
-        nta = max(len(_ten.actuators(m)), 1)
-        fields = fields[:i] + (("tact", "OFF_TACT", (2 + (muscle.NDER if muscle.applies(m) else 0)) * nta),) + fields[i:]
-    if terrain:
-        i = [f[0] for f in fields].index("con") + 1
-        fields = fields[:i] + _TERRAIN_FIELDS + (_NATIVE_FIELDS if terrain == "native" else ()) + fields[i:]
-    if int(m.opt.noslip_iterations) > 0:
-        fields = fields + _NOSLIP_FIELDS
-    st = _storage(m)
-    out, off = [], 0
-    for name, define, n in fields:
-        if name is None:
-            off = -(-off // n) * n
-            continue
-        n = n(m.nq, nv, ntri, nc, step.nefc(nc, m, max_rows)) if callable(n) else n
-        if st is not None and name in ("L_H", "L_Q"):
-            n = st["nnz_lh" if name == "L_H" else "nnz_lq"]
-        out.append((name, define, off, n))
-        off += n
-    return out, off
+    from nablaengine import features
+    return features.layout(m, domains=("tape",), forest=True, max_contacts=max_contacts, max_rows=max_rows,
+                           motor=bool(motor), bam=bam, params=params, tkind=terrain or False,
+                           terrain=terrain_build if terrain else None)
+
+
+def _table(m, max_contacts=None, max_rows=None, motor=False, terrain=False, bam=None, params=None,
+           terrain_build=None):
+    lay = _layout(m, max_contacts, max_rows, motor, terrain, bam, params, terrain_build)
+    return lay.tape(), lay.rec_words
 
 
 def _storage(m):
@@ -109,26 +91,62 @@ def kind(terrain):
     return "native" if cfg.mode == "native" else "analytic"
 
 
-def layout(m, max_contacts=None, terrain=False, max_rows=None, motor=False):
+def layout(m, max_contacts=None, terrain=False, max_rows=None, motor=False, bam=None, params=None,
+           terrain_build=None):
     """{name: (offset, length)} of a record in 32-bit words (mjlab model: L_H at 192, L_Q at 832, 1472 words). motor:
-    a motor-limit build (nablaengine.motor: the mslope field). terrain: a terrain build's record kind (kind())."""
-    return {name: (off, n) for name, _, off, n in _table(m, max_contacts, max_rows, motor, terrain)[0]}
+    a motor-limit build (nablaengine.motor: the mslope field). terrain: a terrain build's record kind (kind()). bam,
+    params: a BAM build's servo model, the per-world parameters (their tape blocks: bam, uact). terrain_build: a
+    terrain build's (TerrainConfig, robot geoms) (the box geoms' CCD block twit)."""
+    tab = _table(m, max_contacts, max_rows, motor, terrain, bam, params, terrain_build)[0]
+    return {name: (off, n) for name, _, off, n in tab}
 
 
-def rec_words(m, max_contacts=None, terrain=False, max_rows=None, motor=False):
+def rec_words(m, max_contacts=None, terrain=False, max_rows=None, motor=False, bam=None, params=None,
+              terrain_build=None):
     """Record length in words (a multiple of ALIGN)."""
-    return _table(m, max_contacts, max_rows, motor, terrain)[1]
+    return _table(m, max_contacts, max_rows, motor, terrain, bam, params, terrain_build)[1]
 
 
-def header(m, max_contacts=None, terrain=False, max_rows=None, motor=False):
-    """#define OFF_* / REC_WORDS / TAPE_* for the engine's CUDA code (step.py)."""
-    tab, total = _table(m, max_contacts, max_rows, motor, terrain)
-    lines = [f"#define REC_WORDS {total}  // tape record (tape.py): words per world and substep"]
-    lines += [f"#define {define} {off}  // {name}, {n} words" for name, define, off, n in tab]
+def header(m, max_contacts=None, terrain=False, max_rows=None, motor=False, bam=None, params=None,
+           terrain_build=None):
+    """#define OFF_* / REC_WORDS / TAPE_* for the engine's CUDA code (step.py): a block with its own lines
+    (features.Block.text: bam, uact) before REC_WORDS, the others' after it; with record gaps no block's writer
+    zeroes, tape_zero_pads (render_pads places its call)."""
+    lay = _layout(m, max_contacts, max_rows, motor, terrain, bam, params, terrain_build)
+    own = "".join(p.block.text(p.off, p.width) for p in lay.blocks("tape") if p.block.text is not None)
+    lines = [own + f"#define REC_WORDS {lay.rec_words}  // tape record (tape.py): words per world and substep"]
+    lines += [f"#define {p.define} {p.off}  // {p.name}, {p.width} words" for p in lay.blocks("tape")
+              if p.block.text is None]
     lines += [f"#define TAPE_REFACT {FLAG_REFACT}u", f"#define TAPE_NONCONV {FLAG_NONCONV}u",
               f"#define TAPE_SINGULAR {FLAG_SINGULAR}u", f"#define TAPE_VERIFY_DIFF {FLAG_VERIFY_DIFF}u",
               f"#define TAPE_SINGULAR_NU {SINGULAR_NU}f", f"#define TAPE_CON_NONE {CON_NONE}u"]
+    gaps = lay.unwritten_pads("tape")
+    if gaps:
+        lines.append("__device__ __forceinline__ void tape_zero_pads(float* rec, int lane) {  // the record's gaps "
+                     "(nablaengine.features: Layout.unwritten_pads)")
+        lines += [f"  for (int q = lane; q < {b - a}; q += 32) __stcs(rec + {a} + q, 0.f);" for a, b in gaps]
+        lines.append("}")
     return "\n" + "\n".join(lines) + "\n"
+
+
+ZERO_PADS_AT = "  if (rec) {  // tape: L_Q = chol(M + h kv), a* and a_adv (qvel' = qvel + h a_adv), header\n"
+
+
+def render_pads(src, m, max_contacts=None, terrain=False, max_rows=None, motor=False, bam=None, params=None,
+                terrain_build=None):
+    """The engine text (adjoint.cuda_source's, last) with the record's padding as the allocator places it: a block
+    that zeroes the gap behind it writes up to `REC_WORDS - OFF_<block>` words; where another block follows, the
+    bound becomes `OFF_<next> - OFF_<block>`. With gaps no block's writer zeroes, the forward calls tape_zero_pads
+    once per record (header)."""
+    lay = _layout(m, max_contacts, max_rows, motor, terrain, bam, params, terrain_build)
+    tab = [p for p in lay.blocks("tape") if p.define]
+    for p, q in zip(tab, tab[1:]):
+        src = src.replace(f"REC_WORDS - {p.define}", f"{q.define} - {p.define}")
+    if lay.unwritten_pads("tape"):
+        if src.count(ZERO_PADS_AT) != 1:
+            raise RuntimeError(f"forest_engine.tape: the forward's tape block found {src.count(ZERO_PADS_AT)} times")
+        src = src.replace(ZERO_PADS_AT, ZERO_PADS_AT + "    tape_zero_pads(rec, lane);  // (tape.render_pads)\n")
+    return src
 
 
 def tri_unpack(packed, n):
@@ -140,7 +158,8 @@ def tri_unpack(packed, n):
     return out
 
 
-def decode(arr, m, max_contacts=None, max_rows=None, motor=False, terrain=False):
+def decode(arr, m, max_contacts=None, max_rows=None, motor=False, terrain=False, bam=None, params=None,
+           terrain_build=None):
     """Records (..., REC_WORDS) float32 -> dict of arrays (leading shape kept): ncon, nefc, nlim, niter, flags (and
     unsupported / refact / nonconv / singular / verify_diff / lq_tree: L_Q = R, Q = R' R, the tree factor / lh_sparse: L_H = R on P_H, nv128
     the sparse Newton factor), min_nu,
@@ -150,10 +169,12 @@ def decode(arr, m, max_contacts=None, max_rows=None, motor=False, terrain=False)
     motor: a motor-limit build's record, with mslope (-df/dqdot per dof); terrain: a terrain build's record kind
     (kind()), with elem (the contact's terrain element) and, native, taux."""
     a = np.ascontiguousarray(arr, np.float32)
-    nw = rec_words(m, max_contacts, terrain, max_rows=max_rows, motor=motor)
+    nw = rec_words(m, max_contacts, terrain, max_rows=max_rows, motor=motor, bam=bam, params=params,
+                   terrain_build=terrain_build)
     assert a.shape[-1] == nw, (a.shape, nw)
     u = a.view(np.uint32)
-    lay = layout(m, max_contacts, terrain, max_rows=max_rows, motor=motor)
+    lay = layout(m, max_contacts, terrain, max_rows=max_rows, motor=motor, bam=bam, params=params,
+                 terrain_build=terrain_build)
     sl = lambda name: slice(lay[name][0], lay[name][0] + lay[name][1])
     hdr, flags = u[..., lay["hdr"][0]].astype(np.int64), u[..., lay["flags"][0]].astype(np.int64)
     nlim = u[..., lay["reserved"][0]].astype(np.int64) if m.nv > 64 else (hdr >> 18) & 63

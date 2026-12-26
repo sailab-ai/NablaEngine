@@ -270,7 +270,10 @@ def run_mjw(m, q, v, u, substeps, py, work):
                        capture_output=True, text=True, env=env)
     if r.returncode:
         raise RuntimeError(r.stderr[-3000:])
-    return dict(np.load(out)), json.loads(r.stdout.strip().splitlines()[-1])
+    js = [ln for ln in r.stdout.strip().splitlines() if ln.startswith("{")]
+    if not js:
+        raise RuntimeError("mjw_step.py printed no result: " + r.stdout[-2000:] + r.stderr[-2000:])
+    return dict(np.load(out)), json.loads(js[-1])
 
 
 def fd_grad(m, q, v, u, gq, gv, substeps, eps=1e-6):

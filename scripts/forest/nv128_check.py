@@ -37,6 +37,9 @@ def load(scene):
                 x, n = re.subn(rf'\s*<pair [^>]*name="{re.escape(nm)}"[^>]*/>', "", x)
                 assert n == 1, nm
         return mujoco.MjModel.from_xml_string(x)
+    sph = 0
+    if re.fullmatch(r"s3nobox_sph\d+", scene):
+        sph, scene = int(scene.split("sph")[1]), "s3nobox"
     if scene == "s3nobox":
         scene, drop = "s3", [0]
     elif re.fullmatch(r"s1_b\d", scene):
@@ -49,6 +52,12 @@ def load(scene):
     if drop:
         x = re.sub(r'(<key [^>]*qpos=")([^"]*)"',
                    lambda mt: mt.group(1) + " ".join(mt.group(2).split()[:-7 * len(drop)]) + '"', x)
+    if sph:
+        bodies = "".join(f'<body name="sph{i}" pos="{2 + 0.3 * i} 0 1"><freejoint name="sph{i}_free"/><geom name="sph{i}_g" '
+                         f'type="sphere" size="0.05" mass="0.2" contype="0" conaffinity="0"/></body>' for i in range(sph))
+        x = x.replace("</worldbody>", bodies + "</worldbody>", 1)
+        x = re.sub(r'(<key [^>]*qpos=")([^"]*)"', lambda mt: mt.group(1) + mt.group(2) + "".join(
+            f" {2 + 0.3 * i} 0 1 1 0 0 0" for i in range(sph)) + '"', x)
     return mujoco.MjModel.from_xml_string(x)
 
 

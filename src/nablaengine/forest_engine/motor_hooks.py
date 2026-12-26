@@ -30,9 +30,9 @@ def hooks(m, motor):
          "          const float lim = motor_lim(i, act, s.qvel[i], &sl);\n"
          "          if (fabsf(act) >= lim) { act = copysignf(lim, act); clamp = true; msl = sl; }\n"
          "        }\n      }\n"),
-        ("      s.qsm[i] = act - c_damp[i] * s.qvel[i] - s.qsm[i];\n",
+        ("      s.qsm[i] = act - @@acc:dof_damping(i)@@ * s.qvel[i] - s.qsm[i];\n",
          "      if (rec) __stcs(rec + OFF_MSLOPE + i, msl);\n"
-         "      s.qsm[i] = act - c_damp[i] * s.qvel[i] - s.qsm[i];\n"),
+         "      s.qsm[i] = act - @@acc:dof_damping(i)@@ * s.qvel[i] - s.qsm[i];\n"),
         ("    tape_put(rec + OFF_QADV, s.tmp, NV, OFF_LH - OFF_QADV, lane);\n",
          "    tape_put(rec + OFF_QADV, s.tmp, NV, NV, lane);\n"
          "    for (int i = OFF_MSLOPE + NV + lane; i < OFF_LH; i += 32) __stcs(rec + i, 0.f);\n"),
@@ -43,8 +43,8 @@ def hooks(m, motor):
          "    if (a < 0) continue;\n"
          "    s.Pv[i] += __ldcs(rec + OFF_MSLOPE + i) * s.lam[i];  // the torque-speed limit's slope (nablaengine.motor)\n"
          "    float lt = LAM_ACT(s, i);\n"),
-        ("  const float f = c_kp[i] * u - c_kq[i] * s.q[DQADR(i)] - c_kv[i] * s.v[i], fmax = fminf(c_afrc[i], c_frclim[i]);\n",
-         "  const float f = c_kp[i] * u - c_kq[i] * s.q[DQADR(i)] - c_kv[i] * s.v[i];\n"
+        ("  const float f = @@acc:act_kp(i)@@ * u - @@acc:act_kq(i)@@ * s.q[DQADR(i)] - @@acc:act_kv(i)@@ * s.v[i], fmax = fminf(c_afrc[i], c_frclim[i]);\n",
+         "  const float f = @@acc:act_kp(i)@@ * u - @@acc:act_kq(i)@@ * s.q[DQADR(i)] - @@acc:act_kv(i)@@ * s.v[i];\n"
          "  float msl_;\n"
          "  const float fmax = fminf(fminf(c_afrc[i], c_frclim[i]), motor_lim(i, f, s.v[i], &msl_));  // (nablaengine.motor)\n"),
     )

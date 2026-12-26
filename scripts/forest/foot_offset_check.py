@@ -46,9 +46,15 @@ LINE = (-0.064, 0.142)
 SUB = 4
 
 
+DIAGEXACT = [False]
+
+
 def load():
+    import mujoco
     from nablaengine import fixtures
     m, mt = fixtures.load_model()
+    if DIAGEXACT[0]:
+        m.opt.enableflags |= int(mujoco.mjtEnableBit.mjENBL_DIAGEXACT)
     return m, [int(p) for p in mt["foot_pairs"]], fixtures.load_corpus("mf_s0")
 
 
@@ -652,6 +658,7 @@ def main():
         p.add_argument("--agree", type=float, default=1e-3)
         p.add_argument("--seed", type=int, default=1)
         p.add_argument("--terrain", action="store_true")
+        p.add_argument("--diagexact", action="store_true", help="the exact constraint diagonal (mjENBL_DIAGEXACT)")
         p.add_argument("--out")
     p = sp.add_parser("stand")
     p.add_argument("--sh", type=float, default=0.01)
@@ -666,6 +673,7 @@ def main():
     p.add_argument("--iterations", type=int)
     p.add_argument("--reps", type=int, default=30)
     a = ap.parse_args()
+    DIAGEXACT[0] = bool(getattr(a, "diagexact", False))
     {"ref": cmd_ref, "run": cmd_run, "parity": cmd_parity, "compare": cmd_compare, "fd": cmd_fd, "stand": cmd_stand, "force": cmd_force,
      "time": cmd_time}[a.cmd](a)
 

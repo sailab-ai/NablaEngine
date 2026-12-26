@@ -22,6 +22,7 @@ class Converted:
     notes: list = field(default_factory=list)
     fused: dict = field(default_factory=dict)
     geom_invweight: np.ndarray = None
+    ft_sensors: list = field(default_factory=list)
 
 
 def _name_all(root):
@@ -269,7 +270,8 @@ def _margin_ok(m, g1, g2, margin, gap):
     return margin >= 0 and gap >= 0 and mg.supported_types(m.geom_type[g1], m.geom_type[g2])
 
 
-def to_engine(xml, assets=None, keep=(), drop_types=(), cone="source", invweight="geom", condim6_to=None):
+def to_engine(xml, assets=None, keep=(), drop_types=(), cone="source", invweight="geom", condim6_to=None,
+              fluid="source", native_ccd="source"):
     """Converted (module docstring) of the MJCF text xml (assets: MuJoCo's assets dict for its includes / files);
     drop_types: geom types (mujoco.mjtGeom) whose contact pairs are left out (listed in notes; for pairs the caller
     knows never touch, e.g. decorations); cone: "source" (the source's friction cone where the engine covers it) or
@@ -281,7 +283,18 @@ def to_engine(xml, assets=None, keep=(), drop_types=(), cone="source", invweight
     condim as the source has it, so a condim-6 pair (rolling friction, which the engines do not have) stays condim 6
     and capability.check_forest refuses the model (H17); 3 turns the condim-6 pairs into condim-3 pairs (a change to
     the dynamics: the rolling and torsional friction dropped; listed in notes, with a RuntimeWarning), an explicit
-    opt-in for reproducing runs made before the forest engine checked condim."""
+    opt-in for reproducing runs made before the forest engine checked condim. fluid: "source" (the default) keeps the
+    source's fluid options (opt density / viscosity / wind; MuJoCo's fusestatic then fuses no body, so the jointless
+    bodies stay and capability.check_forest refuses the model: H22, T3) or "drop" (density, viscosity and wind 0: a
+    change to the dynamics, listed in notes with the bodies whose inertia boxes are far larger than their geometry,
+    nablaengine.model.fluid). native_ccd: "source" (the default) keeps the source's mjDSBL_NATIVECCD flag; "off" sets
+    it (an opt-in, listed in notes where the source had native CCD on): box-box pairs then collide by MuJoCo Warp's
+    box-box primitive (up to 8 contacts; the forest engine's BOX_BOX_CCD 0) instead of GJK/EPA with multicontact,
+    closer to MuJoCo C's box-box on face-face contacts (docs/envs.md); MuJoCo C's own box-box is unchanged."""
+    if native_ccd not in ("source", "off"):
+        raise ValueError(f"native_ccd={native_ccd!r}: 'source' or 'off'")
+    if fluid not in ("source", "drop"):
+        raise ValueError(f"fluid={fluid!r}: 'source' or 'drop'")
     if condim6_to not in (None, 3):
         raise ValueError(f"condim6_to={condim6_to!r}: None or 3")
     if cone not in ("source", "pyramidal"):
@@ -407,6 +420,20 @@ def to_engine(xml, assets=None, keep=(), drop_types=(), cone="source", invweight
               | D.mjDSBL_SPRING | D.mjDSBL_DAMPER | D.mjDSBL_EQUALITY)
     o.disableflags = dis & ~int(folded)
     o.enableflags = int(o.enableflags) & ~int(mujoco.mjtEnableBit.mjENBL_ENERGY)
+    from nablaengine.model import fluid as _fl
+    if fluid == "drop" and _fl.active(m0):
+        big = _fl.describe_oversized(m0)
+        notes.append(f"fluid forces dropped (fluid='drop'): {_fl.medium(m0)} -> 0 (a change to the dynamics: MuJoCo's "
+                     "inertia-box drag, from each body's mass and inertia" + (f"; inertia boxes far larger than the "
+                     f"geometry, which makes the source's drag large: {big}" if big else "") + ")")
+        o.density = 0.0
+        o.viscosity = 0.0
+        o.wind = [0.0, 0.0, 0.0]
+    if native_ccd == "off" and not dis & D.mjDSBL_NATIVECCD:
+        nbb = sum(int(m0.geom_type[a]) == int(m0.geom_type[b]) == int(mujoco.mjtGeom.mjGEOM_BOX) for a, b in pairs)
+        notes.append(f"native CCD off (native_ccd='off', mjDSBL_NATIVECCD): {nbb} box-box pairs collide by the box-box "
+                     "primitive instead of GJK/EPA with multicontact")
+        o.disableflags = int(o.disableflags) | int(D.mjDSBL_NATIVECCD)
     I = mujoco.mjtIntegrator
     if "integrator" not in keep and int(o.integrator) not in (int(I.mjINT_EULER), int(I.mjINT_IMPLICITFAST)):
         notes.append(f"integrator {I(int(o.integrator)).name} -> mjINT_EULER")
@@ -430,11 +457,21 @@ def to_engine(xml, assets=None, keep=(), drop_types=(), cone="source", invweight
     for r, (mem, gce) in gmix.items():
         for b in mem:
             spec.body(m0.body(b).name).gravcomp = gce
-    sens = _retarget_sensors(spec, m0, set(static), notes) if static else None
+    ft_raw = []
+    sens = _retarget_sensors(spec, m0, set(static), notes, ft_raw) if static else None
+    medium0 = None
     if static:
         spec.compiler.fusestatic = True
         notes.append(f"static bodies fused into their parents: {static} (their geoms and sites stay, on the parent)")
+        if _fl.active(m0) and fluid == "source":
+            medium0 = (float(o.density), float(o.viscosity), [float(x) for x in o.wind])
+            o.density, o.viscosity, o.wind = 0.0, 0.0, [0.0, 0.0, 0.0]
     m = spec.compile()
+    if medium0 is not None:
+        nb = m.nbody
+        o.density, o.viscosity, o.wind = medium0
+        m = spec.compile()
+        assert m.nbody == nb
     if int(m.opt.cone) == int(mujoco.mjtCone.mjCONE_ELLIPTIC) and m.npair:
         from nablaengine.g1_engine import elliptic
         ok, why = elliptic.supported(m)
@@ -455,6 +492,19 @@ def to_engine(xml, assets=None, keep=(), drop_types=(), cone="source", invweight
                          f"{gce:.6g} at the source's point, offset {np.round(field[b], 6).tolist()} from the COM "
                          f"(custom numeric {_gc.NUMERIC}; the engine reads it, MuJoCo C / MuJoCo Warp apply the force "
                          "at the COM)")
+
+    if _fl.active(m) and (m.nbody != m0.nbody or static):
+        table, etable = _fl.fused_box_table(m0, m), _fl.fused_ellipsoid_table(m0, m)
+        nb = m.nbody
+        for name, t in ((_fl.NUMERIC, table), (_fl.ELL_NUMERIC, etable)):
+            if t.size:
+                spec.add_numeric(name=name, size=t.size, data=list(map(float, t.ravel())))
+        m = spec.compile()
+        assert m.nbody == nb and np.array_equal(_fl.box_table(m), table) and np.array_equal(_fl.ellipsoid_table(m), etable)
+        notes.append(f"fluid forces with fused / split bodies: the source's {len(table)} inertia boxes and "
+                     f"{len(etable)} ellipsoid-model geoms (custom numerics {_fl.NUMERIC}, {_fl.ELL_NUMERIC}; the forest "
+                     "engine reads them, MuJoCo C / MuJoCo Warp apply the fused bodies' own models: the source model is "
+                     "their equivalent)")
 
     fused = {}
     for name in static:
@@ -501,6 +551,8 @@ def to_engine(xml, assets=None, keep=(), drop_types=(), cone="source", invweight
     assert names(m, mujoco.mjtObj.mjOBJ_ACTUATOR, m.nu) == names(m0, mujoco.mjtObj.mjOBJ_ACTUATOR, m0.nu)
     body_map = np.array([mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, m0.body(b).name) if b else 0
                          for b in range(m0.nbody)])
+    if _folded_refs(m0):
+        _restore_invweights(m0, m, body_map, fused, notes)
     if m.neq:
         _check_equalities(m0, m, notes)
     if m.ntendon:
@@ -509,14 +561,18 @@ def to_engine(xml, assets=None, keep=(), drop_types=(), cone="source", invweight
         _check_general_actuators(m0, m)
     if sens and sens[1]:
         _check_sensors(m0, m, *sens)
-    return Converted(m, m0, spec.to_xml(), body_map, notes, fused, ginvw)
+    ft = []
+    if ft_raw:
+        from nablaengine.sensors import ft as _ft
+        ft = _ft.specs(m0, m, ft_raw)
+    return Converted(m, m0, spec.to_xml(), body_map, notes, fused, ginvw, ft)
 
 
 _FRAME_SENSORS = {int(getattr(mujoco.mjtSensor, f"mjSENS_FRAME{k}")) for k in (
     "POS", "QUAT", "XAXIS", "YAXIS", "ZAXIS", "LINVEL", "ANGVEL", "LINACC", "ANGACC")}
 
 
-def _retarget_sensors(spec, m0, static, notes):
+def _retarget_sensors(spec, m0, static, notes, ft=None):
     O = mujoco.mjtObj
     bodyish = (int(O.mjOBJ_BODY), int(O.mjOBJ_XBODY))
     cut = (int(mujoco.mjtSensor.mjSENS_FORCE), int(mujoco.mjtSensor.mjSENS_TORQUE))
@@ -531,7 +587,11 @@ def _retarget_sensors(spec, m0, static, notes):
             kept.append(i)
             continue
         if int(se.type) not in _FRAME_SENSORS or None in slots:
-            dropped.append(se.name or str(i))
+            if None in slots and ft is not None:
+                kind = "force" if int(se.type) == int(mujoco.mjtSensor.mjSENS_FORCE) else "torque"
+                ft.append((se.name or str(i), kind, se.objname, float(se.cutoff)))
+            else:
+                dropped.append(se.name or str(i))
             spec.delete(se)
             continue
         for k in slots:
@@ -557,6 +617,10 @@ def _retarget_sensors(spec, m0, static, notes):
     if dropped:
         notes.append(f"sensors on jointless bodies dropped (subtree, distance or force / torque sensors: the bodies "
                      f"fuse): {dropped}")
+    if ft:
+        notes.append(f"force / torque sensors on jointless bodies (the cut the fusing removes): {[f[0] for f in ft]} "
+                     "left out of the converted model, kept in Converted.ft_sensors (computed on the host: "
+                     "nablaengine.sensors.ft.values)")
     return kept, moved
 
 
@@ -706,6 +770,32 @@ def _check_equalities(m0, m, notes, nstate=16, seed=0):
             notes.append(f"equality {e}: invweight (dof_invweight0 sum) {a:.6g} -> {b:.6g}")
 
 
+def _folded_refs(m0):
+    return any(int(m0.jnt_type[j]) in (J.mjJNT_HINGE, J.mjJNT_SLIDE) and m0.qpos0[m0.jnt_qposadr[j]] != 0
+               for j in range(m0.njnt))
+
+
+def _restore_invweights(m0, m, body_map, fused, notes):
+    assert m.nv == m0.nv and m.ntendon == m0.ntendon
+    dd = np.abs(m.dof_invweight0 - m0.dof_invweight0) / np.maximum(np.abs(m0.dof_invweight0), 1e-300)
+    dt = (np.abs(m.tendon_invweight0 - m0.tendon_invweight0) / np.maximum(np.abs(m0.tendon_invweight0), 1e-300)
+          if m.ntendon else np.zeros(0))
+    m.dof_invweight0[:] = m0.dof_invweight0
+    m.tendon_invweight0[:] = m0.tendon_invweight0
+    touched = set(fused) | {v[0] for v in fused.values()}
+    db = 0.0
+    for b0 in range(1, m0.nbody):
+        b = int(body_map[b0])
+        if b > 0 and m0.body(b0).name not in touched:
+            db = max(db, float(np.max(np.abs(m.body_invweight0[b] - m0.body_invweight0[b0])
+                                      / np.maximum(np.abs(m0.body_invweight0[b0]), 1e-300))))
+            m.body_invweight0[b] = m0.body_invweight0[b0]
+    notes.append(f"joint refs folded (qpos0 0): the source's dof_invweight0 / tendon_invweight0 / body_invweight0 "
+                 f"(those computed at its qpos0; relative changes up to {dd.max(initial=0):.2g} / "
+                 f"{dt.max(initial=0):.2g} / {db:.2g}) written into the compiled model (MuJoCo C and the engines read "
+                 "them; compiling Converted.xml again recomputes them at qpos0 0)")
+
+
 def _efc_J_dense(m, d):
     if mujoco.mj_isSparse(m):
         out = np.zeros((d.nefc, m.nv))
@@ -736,6 +826,7 @@ def _check_tendons(m0, m, notes, nstate=16, seed=1):
         mc.jnt_stiffness[:] = 0.0
         mc.dof_damping[:] = 0.0
         mc.body_gravcomp[:] = 0.0
+        mc.opt.density, mc.opt.viscosity, mc.opt.wind = 0.0, 0.0, [0.0, 0.0, 0.0]
         mc.opt.jacobian = mujoco.mjtJacobian.mjJAC_DENSE
         pairs.append((mc, mujoco.MjData(mc)))
     (a0, d0), (a1, d1) = pairs

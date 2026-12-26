@@ -7,7 +7,7 @@ and the generated text of the conventions' opt-ins.
               prefer_forest to the forest engine, held weakly (a model freed and a new one at its address is not
               routed by it)
   forest      capability.check_forest: the arm scene has no errors; each modified copy raises exactly its own code
-              (fluid H22, the CG solver H24a, RK4 T8, contype contacts H15, gear 2 T5, a condim-6 pair H17; a cylinder
+              (fluid forces none, fluid forces with noslip H22, the CG solver H24a, RK4 T8, contype contacts H15, gear 2 T5, a condim-6 pair H17; a cylinder
               pair, per-joint limit sets, per-dof frictionloss solref / solimp sets, direct solrefs on a pair and a
               joint limit and noslip none; a mixed solref, refsafe off below 2 h and the contact override T13, the
               elliptic cone with solreffriction T14); a condim-6 pair made by envs.convert from contype contacts
@@ -15,7 +15,7 @@ and the generated text of the conventions' opt-ins.
               gripper scripts/eq/models/u1_gripper.xml has no errors, nor its copy with a connect equality, with a fixed
               tendon (limit, stiffness, damping, armature) or a tendon equality; its copies with a connect inactive at
               build or a weld equality raise H25e, a mixed solref T13 (direct solrefs on the equality, a tendon limit
-              and a tendon equality none), with noslip T9, with tendon frictionloss H25t, a
+              and a tendon equality none), with noslip T9, with tendon frictionloss none, a
               fixed-tendon actuator without a carrier dof T5; a spatial tendon (forest_engine.spatial) and a motor on
               it none, one over a jointless body that a frame sensor and a force sensor name none through the
               converter (sensors retargeted / dropped, the body fuses; T3 and H25 without the converter), a spatial
@@ -64,6 +64,8 @@ and the generated text of the conventions' opt-ins.
               covers every pair once in pair order; on 64 random poses of the arm scene (float64, mj_kinematics)
               every pair that passes the per-pair bound test lies in a run whose node spheres overlap (conservative)
 
+  compat      docs/compatibility.md is nablaengine.compat's current table (python -m nablaengine.compat --markdown)
+              and scripts/compat_check.py passes (every refused entry refused, the check scripts' builds accepted)
   sass        (opt-in: --sections ...,sass) an audit of the generated SASS that needs a module outside this release;
               without it the section reports itself unavailable (not passed)
 
@@ -323,7 +325,12 @@ def sec_forest():
         m.dof_solimp[1, :2] = (0.99, 0.999)
         m.dof_solref[1, 0] = 0.01
 
-    cases = {"fluid": (lambda m: setattr(m.opt, "density", 1.2), ["H22"]),
+    def fluid_noslip(m):
+        m.opt.density = 1.2
+        m.opt.noslip_iterations = 3
+
+    cases = {"fluid": (lambda m: setattr(m.opt, "density", 1.2), []),
+             "fluid_noslip": (fluid_noslip, ["H22"]),
              "cg": (lambda m: setattr(m.opt, "solver", int(Sv.mjSOL_CG)), ["H24a"]),
              "noslip": (lambda m: setattr(m.opt, "noslip_iterations", 3), []),
              "rk4": (lambda m: setattr(m.opt, "integrator", int(I.mjINT_RK4)), ["T8"]),
@@ -393,7 +400,7 @@ def sec_forest():
                                                    'solreflimit="-2000 0.5"><joint joint="left" coef="0.5"/><joint '
                                                    'joint="right" coef="0.5"/></fixed></tendon><actuator>'), ["T13"]),
                 "tendon_frictionloss": (u1.replace("<actuator>", '<tendon><fixed name="t" frictionloss="0.1"><joint '
-                                                   'joint="left" coef="1"/></fixed></tendon><actuator>'), ["H25t"]),
+                                                   'joint="left" coef="1"/></fixed></tendon><actuator>'), []),
                 "tendon_spatial": (u1.replace('<geom name="left_pad"', '<site name="sl"/><geom name="left_pad"')
                                    .replace('<geom name="right_pad"', '<site name="sr"/><geom name="right_pad"')
                                    .replace("<actuator>", '<tendon><spatial name="t"><site site="sl"/><site site="sr"/>'
@@ -427,9 +434,10 @@ def sec_forest():
     raw.compiler.fusestatic = True
     res["tendon_sensor_static_body"] = dict(
         codes=capability.check_forest(cv.model).codes(), nsensor=int(cv.model.nsensor),
-        notes=sum(n.startswith("sensors on jointless bodies") for n in cv.notes),
+        notes=sum(n.startswith(("sensors on jointless bodies", "force / torque sensors on jointless bodies"))
+                  for n in cv.notes), ft=len(cv.ft_sensors),
         source=capability.check_forest(raw.compile()).codes())
-    ok &= res["tendon_sensor_static_body"] == dict(codes=[], nsensor=1, notes=2, source=["H15", "H25", "T3"])
+    ok &= res["tendon_sensor_static_body"] == dict(codes=[], nsensor=1, notes=2, ft=1, source=["H15", "H25", "T3"])
     many = eq_cases["tendon_spatial"][0].replace(
         '<tendon><spatial name="t"><site site="sl"/><site site="sr"/></spatial></tendon><actuator>',
         "<tendon>" + "".join(f'<spatial name="t{k}"><site site="sl"/><site site="sr"/></spatial>' for k in range(1300))
@@ -739,9 +747,21 @@ def sec_sass():
     return engines_sass.run(PTXAS)
 
 
+def sec_compat():
+    """The feature compatibility table (nablaengine.compat): docs/compatibility.md is its current Markdown, and
+    scripts/compat_check.py's entry and known-good / known-bad checks pass."""
+    import subprocess
+    from nablaengine import compat
+    doc = HERE.parent / compat.DOC
+    res = dict(doc_matches=doc.is_file() and doc.read_text() == compat.markdown(), entries=len(compat.ENTRIES))
+    r = subprocess.run([sys.executable, str(HERE / "compat_check.py")], capture_output=True, text=True)
+    res["compat_check"] = (r.stdout.strip().splitlines() or ["(no output)"])[-1]
+    return bool(res["doc_matches"] and r.returncode == 0), res
+
+
 SECTIONS = {"routing": sec_routing, "switch": sec_switch, "forest": sec_forest, "text": sec_text,
-            "midphase": sec_midphase, "sass": sec_sass}
-DEFAULT = ("routing", "switch", "forest", "text", "midphase")
+            "midphase": sec_midphase, "compat": sec_compat, "sass": sec_sass}
+DEFAULT = ("routing", "switch", "forest", "text", "midphase", "compat")
 
 
 def main():

@@ -18,6 +18,7 @@ inline ulong dk_shfl(ulong v, ushort l) {  // (64-bit: two 32-bit shuffles; terr
   return (ulong)simd_shuffle((uint)(v & 0xffffffffu), l) | ((ulong)simd_shuffle((uint)(v >> 32), l) << 32);
 }
 inline long dk_shfl(long v, ushort l) { return (long)dk_shfl((ulong)v, l); }
+inline bool dk_shfl(bool v, ushort l) { return simd_shuffle((uint)v, l) != 0u; }   // (simd_shuffle takes no bool)
 #define __shfl_sync(m, v, l) dk_shfl((v), (ushort)(l))
 #define __shfl_xor_sync(m, v, x) simd_shuffle_xor((v), (ushort)(x))
 #define __shfl_up_sync(m, v, d) simd_shuffle_up((v), (ushort)(d))  // (lanes below d: callers do not use them)
@@ -62,7 +63,8 @@ struct dk_rof {  // (a plain struct: the threadgroup states that hold one stay d
 #define __threadfence_block() threadgroup_barrier(mem_flags::mem_threadgroup)
 inline int __popc(uint x) { return (int)popcount(x); }
 inline int __ffs(int x) { return x ? (int)ctz((uint)x) + 1 : 0; }
-inline int __ffsll(ulong x) { return x ? (int)ctz(x) + 1 : 0; }  // (nb64: the 64-bit body masks)
+inline int __ffsll(long x) { return x ? (int)ctz((ulong)x) + 1 : 0; }  // (more than 32 bodies: 64-bit masks)
+inline int __popcll(ulong x) { return (int)popcount(x); }
 #define __float_as_uint(x) as_type<uint>((float)(x))
 #define __float_as_int(x) as_type<int>((float)(x))
 #define __uint_as_float(x) as_type<float>((uint)(x))
@@ -89,13 +91,15 @@ inline float __fmul_rn(float a, float b) { float r = a * b; return r; }
 inline float __fadd_rn(float a, float b) { float r = a + b; return r; }
 inline float __fsub_rn(float a, float b) { float r = a - b; return r; }
 inline float __fdiv_rn(float a, float b) { float r = a / b; return r; }
+inline float __frcp_rn(float a) { float r = 1.0f / a; return r; }
 inline float __fsqrt_rn(float a) { return sqrt(a); }
 inline float rsqrtf(float x) { return 1.0f / sqrt(x); }
 #define TC_RSQRT(x) fast::rsqrt(x)  // (the tree Cholesky's reciprocal square root, DK_TREE_CHOL_EMIT=recip: refined there by one Newton step)
 #define sincosf(x, s, c) do { *(s) = sin(x); *(c) = cos(x); } while (0)
-#define fminf fmin
-#define fmaxf fmax
-#define fabsf fabs
+// (functions, not macros: the engine's source has locals named fmin / fmax, e.g. lam_soft's fmax)
+inline float fminf(float a, float b) { return metal::fmin(a, b); }
+inline float fmaxf(float a, float b) { return metal::fmax(a, b); }
+inline float fabsf(float a) { return metal::fabs(a); }
 #define sqrtf sqrt
 #define ceilf ceil
 #define rintf rint
@@ -156,3 +160,25 @@ template <class T, class U> inline const thread T* dk_as(const thread U* p) { re
 template <class T, class U> inline const threadgroup T* dk_as(const threadgroup U* p) { return reinterpret_cast<const threadgroup T*>(p); }
 template <class T, class U> inline const device T* dk_as(const device U* p) { return reinterpret_cast<const device T*>(p); }
 template <class T, class U> inline const constant T* dk_as(const constant U* p) { return reinterpret_cast<const constant T*>(p); }
+
+// dk_mut(p): p without const, in p's address space (to_metal.py: ec_J, the connect rows' J behind a const state reference)
+inline thread float* dk_mut(const thread float* p) { return const_cast<thread float*>(p); }
+inline threadgroup float* dk_mut(const threadgroup float* p) { return const_cast<threadgroup float*>(p); }
+inline device float* dk_mut(const device float* p) { return const_cast<device float*>(p); }
+
+// a body set of more than 64 bodies (CUDA: unsigned __int128, forest_engine.nb128), bit b = body b
+struct dk_mask128 { ulong lo, hi; };
+inline dk_mask128 bm_word(uint x) { return dk_mask128{(ulong)x, 0ul}; }
+inline dk_mask128 operator^(dk_mask128 a, dk_mask128 b) { return dk_mask128{a.lo ^ b.lo, a.hi ^ b.hi}; }
+inline dk_mask128 operator&(dk_mask128 a, dk_mask128 b) { return dk_mask128{a.lo & b.lo, a.hi & b.hi}; }
+inline dk_mask128 operator~(dk_mask128 a) { return dk_mask128{~a.lo, ~a.hi}; }
+inline dk_mask128 operator>>(dk_mask128 a, int k) {  // (0 <= k < 128; a shift by 64 is undefined on a ulong)
+  if (k == 0) return a;
+  return k < 64 ? dk_mask128{(a.lo >> k) | (a.hi << (64 - k)), a.hi >> k} : dk_mask128{a.hi >> (k - 64), 0ul};
+}
+inline uint operator&(dk_mask128 a, uint x) { return (uint)a.lo & x; }   // (a bit test: the low word)
+inline int operator&(dk_mask128 a, int x) { return (int)((uint)a.lo & (uint)x); }
+inline bool bm_any(dk_mask128 a) { return (a.lo | a.hi) != 0ul; }
+inline dk_mask128 bm_drop(dk_mask128 a) { return a.lo ? dk_mask128{a.lo & (a.lo - 1ul), a.hi} : dk_mask128{0ul, a.hi & (a.hi - 1ul)}; }  // x & (x - 1)
+inline dk_mask128 bm_shfl(dk_mask128 a, int src) { return dk_mask128{__shfl_sync(0xffffffffu, a.lo, src), __shfl_sync(0xffffffffu, a.hi, src)}; }
+inline int bm_ffs(dk_mask128 a) { return a.lo ? __ffsll((long)a.lo) : (a.hi ? 64 + __ffsll((long)a.hi) : 0); }

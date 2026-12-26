@@ -31,6 +31,28 @@ func dkLoadLibrary(_ dev: MTLDevice, _ path: String) throws -> MTLLibrary {
   return try dev.makeLibrary(source: src, options: o)
 }
 
+// Why the last dkm_create* or dkm_kin_setup failed (dkm_last_error: Python puts it into its exception): the library's
+// load or compile error, the kernels and pipelines that could not be made. DK_METAL_DEBUG=1 prints each one as it
+// happens (also one that is no failure, such as a fused k_substep that does not fit where the split forward runs).
+var dkErrors: [String] = []
+func dkNote(_ s: String) {
+  dkErrors.append(s)
+  if ProcessInfo.processInfo.environment["DK_METAL_DEBUG"] == "1" { FileHandle.standardError.write("dkm: \(s)\n".data(using: .utf8)!) }
+}
+func dkTryLoad(_ dev: MTLDevice, _ path: String) -> MTLLibrary? {
+  do { return try dkLoadLibrary(dev, path) } catch {
+    dkNote("library \(path): \(error.localizedDescription)")
+    return nil
+  }
+}
+@_cdecl("dkm_last_error")  // (valid until the next call of this function)
+public func dkm_last_error() -> UnsafePointer<CChar> {
+  free(dkErrorText)
+  dkErrorText = strdup(dkErrors.joined(separator: "\n"))
+  return UnsafePointer(dkErrorText!)
+}
+var dkErrorText: UnsafeMutablePointer<CChar>? = nil
+
 final class Engine {
   let dev: MTLDevice, queue: MTLCommandQueue
   let fwd: MTLComputePipelineState?, adj: MTLComputePipelineState, add: MTLComputePipelineState, orr: MTLComputePipelineState
@@ -38,6 +60,9 @@ final class Engine {
   // com words per world (the engine's COM_WORDS: 3, more with per-world parameters) and the adjoint's gctrl words per
   // world (nu, more where the adjoint also writes the parameters' gradients after the controls)
   var comWords = 3, guWords = 0
+  // forward info words per world (4; 6 with capacity_diag) and the contact output cotangent's floats (gcon, bound to
+  // k_adjoint at index 14: a contact_grad build's; 0: none)
+  var infoWords = 4, gconFloats = 0
   var b: [String: MTLBuffer] = [:]
   var lastGPU = 0.0
   // DK_METAL_SPLIT (default: the split forward where the library has it; 0: k_substep): the forward as the split
@@ -55,16 +80,18 @@ final class Engine {
   // a terrain build's raycast kernel (k_terrain_rays: one thread per ray), nil without one
   var rays: MTLComputePipelineState? = nil
 
-  init?(_ lib: String, _ nw: Int, _ nq: Int, _ nv: Int, _ maxcon: Int, _ rec: Int, _ nsub: Int, _ horizon: Int, nu nuIn: Int = -1, com comIn: Int = 3, gu guIn: Int = 0) {
-    guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue(),
-          let l = try? dkLoadLibrary(d, lib) else { return nil }
+  init?(_ lib: String, _ nw: Int, _ nq: Int, _ nv: Int, _ maxcon: Int, _ rec: Int, _ nsub: Int, _ horizon: Int, nu nuIn: Int = -1, com comIn: Int = 3, gu guIn: Int = 0,
+        info infoIn: Int = 4, gcon gconIn: Int = 0) {
+    dkErrors = []
+    guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue() else { dkNote("no Metal device"); return nil }
+    guard let l = dkTryLoad(d, lib) else { return nil }
     func pso(_ n: String) -> MTLComputePipelineState? {  // (a kernel the library has whose pipeline fails: the reason on stderr)
       guard let f = l.makeFunction(name: n) else {
-        if ProcessInfo.processInfo.environment["DK_METAL_DEBUG"] == "1" { FileHandle.standardError.write("dkm: no kernel \(n)\n".data(using: .utf8)!) }
+        dkNote("no kernel \(n)")
         return nil
       }
       do { return try d.makeComputePipelineState(function: f) } catch {
-        if ProcessInfo.processInfo.environment["DK_METAL_DEBUG"] == "1" { FileHandle.standardError.write("dkm: pipeline \(n): \(error)\n".data(using: .utf8)!) }
+        dkNote("pipeline \(n): \(error.localizedDescription)")
         return nil
       }
     }
@@ -112,21 +139,23 @@ final class Engine {
     (self.nw, self.nq, self.nv, self.maxcon, self.rec, self.nsub, self.horizon) = (nw, nq, nv, maxcon, rec, nsub, horizon)
     nu = nuIn >= 0 ? nuIn : nv - 6; stride = 2 * nv + 2  // (default: the G1 class, actuators on the hinges)
     comWords = max(comIn, 3); guWords = guIn > 0 ? guIn : nu
+    infoWords = max(infoIn, 4); gconFloats = max(gconIn, 0)
     var sizes: [(String, Int)] = [
       ("qpos0", nw * nq), ("qpos1", nw * nq), ("qvel0", nw * nv), ("qvel1", nw * nv), ("warm0", nw * nv), ("warm1", nw * nv),
       ("bam0", nw * stride), ("bam1", nw * stride), ("ctrl", horizon * nw * nu), ("fric", nw), ("com", nw * comWords),
       // ocon: the contact table, 12 words per contact (the forest engine's, with the forces; the G1 engine writes 8)
-      ("info", nw * 4), ("ocon", nw * maxcon * 12), ("tape", horizon * nw * nsub * rec),
+      ("info", nw * infoWords), ("ocon", nw * maxcon * 12), ("tape", horizon * nw * nsub * rec),
       ("gq0", nw * nq), ("gq1", nw * nq), ("gv0", nw * nv), ("gv1", nw * nv), ("gb0", nw * stride), ("gb1", nw * stride),
       ("gctrl", horizon * nw * guWords), ("lossq", horizon * nw * nq), ("lossv", horizon * nw * nv), ("adj_info", nw),
-      ("flags", nw), ("adj_flags", nw), ("work", (nw * handBytes + orderBytes) / 4), ("adj_ua", nw * uaBytes / 4)]
+      ("flags", nw), ("adj_flags", nw), ("work", (nw * handBytes + orderBytes) / 4), ("adj_ua", nw * uaBytes / 4),
+      ("gcon", gconFloats)]
     if cvCap > 0 {  // (the counter at cvOff, 16 bytes, then the pairs as int2)
       cvOff = ((nw * handBytes + orderBytes + 15) / 16) * 16
       sizes = sizes.map { $0.0 == "work" ? ("work", (cvOff + 16 + 8 * cvCap) / 4) : $0 }
     }
     for (name, n) in sizes {
       guard let m = d.makeBuffer(length: max(n * 4, 16), options: .storageModeShared) else {
-        FileHandle.standardError.write("dkm: buffer \(name) of \(n * 4) bytes\n".data(using: .utf8)!); return nil
+        dkNote("buffer \(name) of \(n * 4) bytes"); return nil
       }
       memset(m.contents(), 0, m.length)
       b[name] = m
@@ -208,6 +237,7 @@ final class Engine {
     for (k, (name, off)) in bufs.enumerated() { enc.setBuffer(b[name]!, offset: off, index: k) }
     enc.setBuffer(p, offset: 0, index: 12)
     enc.setBuffer(b["adj_ua"]!, offset: 0, index: 13)  // (used only by a DK_METAL_ADJ_DEVICE build)
+    enc.setBuffer(b["gcon"]!, offset: 0, index: 14)    // (used only by a contact_grad build)
     groups(enc, wpt[1])
   }
   // dst |= a step's per-world flags (info's fourth word, or adj_info): the steps of a rollout overwrite them
@@ -271,6 +301,14 @@ public func dkm_create_ex(_ lib: UnsafePointer<CChar>, _ nw: Int32, _ nq: Int32,
                        com: Int(com), gu: Int(gu)) else { return nil }
   return Unmanaged.passRetained(e).toOpaque()
 }
+@_cdecl("dkm_create_ex2")  // dkm_create_ex with the forward info's words per world and the gcon buffer's floats
+public func dkm_create_ex2(_ lib: UnsafePointer<CChar>, _ nw: Int32, _ nq: Int32, _ nv: Int32, _ nu: Int32, _ maxcon: Int32,
+                           _ rec: Int32, _ nsub: Int32, _ horizon: Int32, _ com: Int32, _ gu: Int32, _ info: Int32,
+                           _ gcon: Int32) -> UnsafeMutableRawPointer? {
+  guard let e = Engine(String(cString: lib), Int(nw), Int(nq), Int(nv), Int(maxcon), Int(rec), Int(nsub), Int(horizon), nu: Int(nu),
+                       com: Int(com), gu: Int(gu), info: Int(info), gcon: Int(gcon)) else { return nil }
+  return Unmanaged.passRetained(e).toOpaque()
+}
 @_cdecl("dkm_destroy")
 public func dkm_destroy(_ h: UnsafeMutableRawPointer) { Unmanaged<Engine>.fromOpaque(h).release() }
 @_cdecl("dkm_buffer")  // the memory of a buffer by name (float32, or int32 for info / adj_info); nil if unknown
@@ -283,7 +321,7 @@ public func dkm_forward(_ h: UnsafeMutableRawPointer, _ t0: Int32, _ t1: Int32, 
   if t0 < 0 || t1 > e.horizon || t0 >= t1 { return 3 }
   let p = e.params(Int(iterations), tape != 0)
   memset(e.b["flags"]!.contents(), 0, e.nw * 4)
-  return e.submit { enc in for t in Int(t0)..<Int(t1) { e.encodeForward(enc, t, p); e.encodeOr(enc, "flags", "info", 4, 3) } }
+  return e.submit { enc in for t in Int(t0)..<Int(t1) { e.encodeForward(enc, t, p); e.encodeOr(enc, "flags", "info", UInt32(e.infoWords), 3) } }
 }
 @_cdecl("dkm_adjoint")  // the adjoints of steps t1 - 1 .. t0 in one command buffer; loss: add lossq / lossv per step
 public func dkm_adjoint(_ h: UnsafeMutableRawPointer, _ t0: Int32, _ t1: Int32, _ loss: Int32) -> Int32 {
@@ -306,8 +344,14 @@ var kinPSO: [UnsafeMutableRawPointer: (MTLComputePipelineState, MTLComputePipeli
 
 extension Engine {
   func kinSetup(_ lib: String, _ nb: Int) -> Int32 {
-    guard let l = try? dkLoadLibrary(dev, lib), let f = l.makeFunction(name: "k_kin"), let g = l.makeFunction(name: "k_kin_vjp"),
-          let pf = try? dev.makeComputePipelineState(function: f), let pg = try? dev.makeComputePipelineState(function: g) else { return 1 }
+    dkErrors = []
+    guard let l = dkTryLoad(dev, lib) else { return 1 }
+    guard let f = l.makeFunction(name: "k_kin"), let g = l.makeFunction(name: "k_kin_vjp") else { dkNote("no kernel k_kin, k_kin_vjp"); return 1 }
+    let pf: MTLComputePipelineState, pg: MTLComputePipelineState
+    do { (pf, pg) = (try dev.makeComputePipelineState(function: f), try dev.makeComputePipelineState(function: g)) } catch {
+      dkNote("pipeline k_kin, k_kin_vjp: \(error.localizedDescription)")
+      return 1
+    }
     let sizes: [(String, Int)] = [("kin_q", nw * nq), ("kin_v", nw * nv), ("kin_com", nw * comWords), ("kin_qn", nw * nq), ("kin_xpos", nw * nb * 3),
                                   ("kin_xquat", nw * nb * 4), ("kin_cvel", nw * nb * 6), ("kin_sc", nw * nb * 3), ("g_qn", nw * nq),
                                   ("g_xpos", nw * nb * 3), ("g_xquat", nw * nb * 4), ("g_cvel", nw * nb * 6), ("g_sc", nw * nb * 3),

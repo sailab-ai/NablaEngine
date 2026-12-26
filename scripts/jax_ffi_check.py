@@ -506,7 +506,7 @@ def sec_nonfinite(args):
         for iters, var in ((10, (0, 3)), (50, (1, 0)), (10, (1, 0)), (50, (0, 3))):
             fwd, _, bwd = fns(iters)
             F.read_diagnostics(reset=True)
-            _, _, _, inf, tp = fwd(*a)
+            qo, vo, _, inf, tp = fwd(*a)
             gr = [bwd[var](tp, a[4], a[5], jnp.asarray(z[f"cot{c}_qpos"]), jnp.asarray(z[f"cot{c}_qvel"]))
                   for c in range(3)]
             d = F.read_diagnostics(reset=True)
@@ -516,6 +516,8 @@ def sec_nonfinite(args):
                                for g in gr)
             expect = dict(fwd_calls=1, fwd_worlds=nw, tape_records=nw * 4, fwd_unsupported_worlds=int((inf[:, 3] != 0).sum()),
                           fwd_iteration_limit_worlds=int((inf[:, 0] >= iters).sum()),
+                          fwd_nonfinite_worlds=int((~(np.isfinite(np.asarray(qo)).all(1)
+                                                      & np.isfinite(np.asarray(vo)).all(1))).sum()),
                           refact_records=int(rec["refact"].sum()), nonconv_records=int(rec["nonconv"].sum()),
                           singular_records=int(rec["singular"].sum()), bwd_calls=3, bwd_rows=3 * nw,
                           nonfinite_rows=nonfinite_np, nonfinite_cotangent_rows=0, replay_mismatch_worlds=0)

@@ -37,7 +37,7 @@ V100 (sm_70); `regress.py` gates on it (its docstring). The PyTorch interface gi
 | Google Barkour vB (`barkour_vb`) | MuJoCo Menagerie `google_barkour_vb/scene_mjx.xml` with MuJoCo Playground's Barkour joystick changes (`--fusestatic`) | Apache 2.0, DeepMind Technologies (Menagerie `google_barkour_vb`) |
 | Boston Dynamics Spot with arm (`spot_arm`) | MuJoCo Menagerie `boston_dynamics_spot/scene_arm.xml` (`--fusestatic`) | BSD 3-Clause, Clearpath Robotics (Menagerie `boston_dynamics_spot`) |
 | Unitree G1 with hands (`g1_with_hands`) | MuJoCo Menagerie `unitree_g1/scene_with_hands.xml` (45 bodies, nv 49) | BSD 3-Clause, Unitree Robotics (Menagerie `unitree_g1`) |
-| Pollen Robotics Microduck (`microduck`) | pollen-robotics/microduck_rl @ bae39f5, `robot/microduck/scene_walk.xml` with the Velocity task's options, the sole meshes replaced by 4 spheres per foot (below) | MJCF: Apache 2.0, Pollen Robotics. Meshes: CC BY-NC-SA 4.0, not distributed |
+| Pollen Robotics Microduck (`microduck`) | pollen-robotics/microduck_rl @ bae39f5 (14 servos) and @ 29fe1f1a (15 servos with the mouth, files `*_m15`), `robot/microduck/scene_walk.xml` with the Velocity task's options, the sole meshes replaced by 4 spheres per foot (below) | MJCF: Apache 2.0, Pollen Robotics. Meshes: CC BY-NC-SA 4.0, not distributed |
 
 mjlab and MuJoCo Playground, whose scene files and settings the exports follow, are Apache 2.0
 ([mjlab](https://github.com/mujocolab/mjlab), [MuJoCo Playground](https://github.com/google-deepmind/mujoco_playground));
@@ -83,4 +83,24 @@ Pollen Robotics' Microduck, the robot the BAM servo model (`init(actuator="bam")
 - **Provenance.** `scripts/robots/microduck/make_fixtures.py` writes both files (scene, `export_robot.py`, the unpaired
   geoms removed); `--check` regenerates them and compares. The json's `provenance` has the source's commit and file
   hashes, the export command and the MuJoCo versions.
+- **The mouth-v1 model** (microduck_rl 29fe1f1a, the final production CAD):
+  `microduck_spheres4_m15`, `microduck_spheres4_bam_m15` (feet as above, 8 pairs) and the whole-body
+  `microduck_body_m15`, `microduck_body_bam_m15` (the feet's spheres and 36 body spheres, 44 floor pairs, condim 3,
+  friction 1; the `mouth_tip` site on the head body `bottom_head_shell`). nv 21, 15 XL330 servos in microduck_rl's
+  layout "mouth-v1" (left leg 0-4, neck/head 5-8, mouth 9, right leg 10-14), 0.821 kg. The 14-servo files above are
+  unchanged. As there, the robot does not stand when STAND is held with kp 0.55 (MuJoCo C 3.17.0: down within 1 s);
+  with kp 2.0 it stands. The json's `provenance` records the source commit, file hashes and export command.
+- **Per-joint servos (mouth-v1, metal gears):** `microduck_spheres4_bam_mg_m15`, `microduck_body_bam_mg_m15`. These
+  are `microduck_*_bam_m15` with microduck_rl 29fe1f1a's default servo assignment: the metal-gear XL330-M288-T (BAM
+  m6, 1 A supply-current limit) on the hip pitches, knees and neck pitch, and the plastic XL330 m6 without a current
+  limit on the other joints, the mouth included.
+  - Each joint has its own servo values at 7.4 V (metal gear: kp 0.596, force limit 1.036 N·m, damping 0.0546, armature
+    0.00166, frictionloss 0.00984).
+  - The XML carries the assignment as the custom text `bam_joints`. `init(actuator="bam")` uses it
+    (`docs/actuators.md`, "Per-joint servos"). The json repeats it as `bam.joints` and lists each joint's values in
+    `bam.servos`.
+  - Generated from the committed `*_m15` files (BAM profile `mouth-v1`).
+    Without `--profile`, the same script reproduces `*_bam_m15` byte for byte.
+  - STAND held with 0.02 rad joint noise, 64 worlds, 1 s, vin0 7.4 V: 64/64 stand, against 52/64 for the all-plastic
+    `microduck_spheres4_bam_m15` (2026-12-07, V100; trunk above 70 % of the STAND height and tilted less than about 37°).
 

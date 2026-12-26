@@ -1,0 +1,56 @@
+<!-- TF2: two hinged fingers on a palm hinge (sibling branches, Jaco's finger form) coupled by fixed tendons with
+     frictionloss: "cpl" over the two proximal joints (frictionloss 0.4, as robosuite's Jaco), "dist" over a proximal
+     and a distal joint (frictionloss 0.2); a free box on the floor between the fingers (contacts). Position servos
+     on the proximal joints, implicitfast. -->
+<mujoco model="eq_tf2_fingers">
+  <option timestep="0.002" integrator="implicitfast"/>
+  <default>
+    <joint damping="0.1" armature="0.005" range="-1.2 1.2" limited="true"/>
+    <geom friction="1 0.005 0.0001" density="800"/>
+  </default>
+  <worldbody>
+    <geom name="floor" type="plane" size="1 1 0.1"/>
+    <body name="palm" pos="0 0 0.25">
+      <joint name="wrist" axis="0 0 1" range="-0.6 0.6"/>
+      <geom name="palm" type="box" size="0.04 0.04 0.01" contype="0" conaffinity="0"/>
+      <body name="fa" pos="0 0.035 -0.01">
+        <joint name="fa1" axis="1 0 0"/>
+        <geom type="capsule" fromto="0 0 0 0 0 -0.08" size="0.01"/>
+        <body name="fa2" pos="0 0 -0.08">
+          <joint name="fa2" axis="1 0 0"/>
+          <geom type="capsule" fromto="0 0 0 0 -0.02 -0.06" size="0.009"/>
+        </body>
+      </body>
+      <body name="fb" pos="0 -0.035 -0.01">
+        <joint name="fb1" axis="-1 0 0"/>
+        <geom type="capsule" fromto="0 0 0 0 0 -0.08" size="0.01"/>
+        <body name="fb2" pos="0 0 -0.08">
+          <joint name="fb2" axis="-1 0 0"/>
+          <geom type="capsule" fromto="0 0 0 0 0.02 -0.06" size="0.009"/>
+        </body>
+      </body>
+    </body>
+    <body name="box" pos="0 0 0.03">
+      <freejoint name="box"/>
+      <geom name="box" type="box" size="0.02 0.02 0.03" mass="0.05"/>
+    </body>
+  </worldbody>
+  <contact>
+    <exclude body1="fa" body2="fb"/>
+    <exclude body1="fa2" body2="fb2"/>
+  </contact>
+  <tendon>
+    <fixed name="cpl" frictionloss="0.4">
+      <joint joint="fa1" coef="1"/><joint joint="fb1" coef="-1"/>
+    </fixed>
+    <fixed name="dist" frictionloss="0.2" solreffriction="0.02 1">
+      <joint joint="fa1" coef="0.5"/><joint joint="fb2" coef="-1"/>
+    </fixed>
+  </tendon>
+  <actuator>
+    <position name="wrist" joint="wrist" kp="5" kv="0.2" ctrlrange="-0.6 0.6"/>
+    <position name="fa" joint="fa1" kp="4" kv="0.1" ctrlrange="-1 1"/>
+    <position name="fb" joint="fb1" kp="4" kv="0.1" ctrlrange="-1 1"/>
+    <motor name="fa2" joint="fa2" ctrlrange="-0.3 0.3"/>
+  </actuator>
+</mujoco>

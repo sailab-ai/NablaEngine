@@ -8,6 +8,10 @@
 
 ## News
 
+- **2026-12-26, 1.1.0:** low-latency rollouts for MPC (a whole forward rollout in one kernel launch) and rollout
+  extensions; an object pool and per-world contact materials for manipulation scenes; new physics: fixed-ratio mimic
+  joints, fluid forces and the exact constraint diagonal. Also more models on Metal and fixes, including community
+  contributions (#7, #10, #11). Behaviour changes and the full list: `CHANGELOG.md`.
 - **2026-12-09:** the NablaEngine paper is on arXiv: [NablaEngine: Efficient Differentiable Simulation with Exact Gradients of Convex Soft-Contact Dynamics for Robotics](https://arxiv.org/abs/2612.14423).
 - **2026-12-02:** [∇PO (NablaPO)](https://github.com/sailab-ai/NablaPO), policy learning through the engine's gradients:
   humanoid tracking, joystick walking, terrain, object interaction and control benchmarks
@@ -174,7 +178,9 @@ qpos1, qvel1, warm1 = torch_ffi.step(qpos, qvel, warm, ctrl, friction, com)
 
 Inputs are float32 arrays with the worlds as the leading dimension: `qpos (B, 36)`, `qvel (B, 35)`, the solver's warm
 start `warm (B, 35)`, the position targets `ctrl (B, 29)`, and per-world foot `friction (B,)` and torso
-centre-of-mass offset `com (B, 3)` for domain randomization. By default each world holds up to 64 contacts and 192
+centre-of-mass offset `com (B, 3)` for domain randomization. The solver runs 10 Newton iterations per substep unless
+`iterations=` is passed, also for a model whose `opt.iterations` differs (mjlab's G1 model file has 5;
+`iterations="model"` uses the model's value). By default each world holds up to 64 contacts and 192
 constraint rows (`init(max_contacts=, max_rows=)` raises them); a world beyond them (e.g. deep interpenetration after a
 fall) drops the extra ones and is flagged and counted (`docs/api.md`, Diagnostics, Capacity).
 

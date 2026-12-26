@@ -71,8 +71,36 @@ PROF_PHASES = ("smooth", "qacc_smooth", "collision", "contact_jac", "rows", "new
                "ni_matvec", "ni_rowsjv",
                "ng_rows", "ng_jtf_conf", "ng_jtf_dof", "ng_jtf_scatter",
                "ls_rowsjv", "ls_matvec",
-               "col_geom", "nh_conC", "nh_copy_dof", "col_broad")
+               "col_geom", "nh_conC", "nh_copy_dof", "col_broad",
+               "count_newton_iters", "count_zsame", "count_zone_changes")
 PROF_PARTITION = 12
+
+
+def profile_counts(src):
+    """$DK_FOREST_PROFILE=1 builds only (jax_ffi applies it to the forward unit's text): adds the Newton counts
+    count_newton_iters (the iterations of every substep's solve, summed), count_zsame (loop entries after a step that
+    kept every row's zone: those where a build with a re-use path re-solves the stored factor instead of assembling and
+    factoring H; the tape's re-factorization pass not counted) and count_zone_changes (rows whose zone a Newton step
+    changed, summed over the steps) to PROF_PHASES' counters. The default build's text is
+    not touched."""
+    ni, nz = PROF_PHASES.index("count_newton_iters"), PROF_PHASES.index("count_zsame")
+    loop = "  while (it < iterations || refact) {\n"
+    done = "  if (niter_out && lane == 0) *niter_out = it;\n"
+    if loop not in src or done not in src:
+        raise RuntimeError("profile_counts: the Newton loop's anchors are missing")
+    nc = PROF_PHASES.index("count_zone_changes")
+    chg = "        chg |= z0 != z1;\n"
+    if chg not in src:
+        raise RuntimeError("profile_counts: the zone-change anchor is missing")
+    src = src.replace(loop, loop + f"    if (lane == 0 && zsame && !refact) s.prof[{nz}]++;\n")
+    src = src.replace(chg, chg + "        { const unsigned m_ = __activemask(), b_ = __ballot_sync(m_, z0 != z1);"
+                      f" if (lane == 0) s.prof[{nc}] += __popc(b_); }}\n")
+    src = src.replace(done, done + f"  if (lane == 0) s.prof[{ni}] += it;\n")
+    src = src.replace('static_assert(NPROF <= 32, "one profile counter per lane (step.PROF_PHASES: at most 32 phases)");',
+                      'static_assert(NPROF <= 64, "at most 64 profile counters");')
+    src = src.replace("if (lane < NPROF) s.prof[lane] = 0;", "for (int k_ = lane; k_ < NPROF; k_ += 32) s.prof[k_] = 0;")
+    return src.replace("if (lane < NPROF) atomicAdd(&g_prof[lane], (unsigned long long)s.prof[lane]);",
+                       "for (int k_ = lane; k_ < NPROF; k_ += 32) atomicAdd(&g_prof[k_], (unsigned long long)s.prof[k_]);")
 PAIR_LAYOUT = (
     ("c_pword", "u", 1),
 )
@@ -360,14 +388,54 @@ def defer_boxes():
     return os.environ.get("DK_DEFER_BOX", "0") not in ("", "0")
 
 
-def has_defer(m):
-    """Whether the model has pairs the split forward computes in k_ccd (host.py): mesh pairs, and with defer_boxes()
-    box-box and capsule-box pairs."""
+def defer_box_value(m):
+    """step_header's DEFER_BOX: 1 with defer_boxes(), else 2 for a model_hooks.sbb_tape build (box-box pairs only), else 0."""
+    if defer_boxes():
+        return 1
+    from nablaengine.forest_engine import model_hooks
+    return 2 if model_hooks.sbb_tape(m) else 0
+
+
+def defer_pairs(m):
+    """The model's pairs the split forward computes in k_ccd (host.py): mesh pairs, and with defer_boxes() box-box and
+    capsule-box pairs, with model_hooks.sbb_tape box-box pairs (each at most once per world and substep)."""
+    from nablaengine.forest_engine import model_hooks
+    sbbt, n = model_hooks.sbb_tape(m), 0
     for p in range(m.npair):
         t = sorted((GEOM_TYPE[int(m.geom_type[m.pair_geom1[p]])], GEOM_TYPE[int(m.geom_type[m.pair_geom2[p]])]))
-        if convex.MESH in t or (defer_boxes() and t in ([3, 3], [2, 3])):
-            return True
-    return False
+        n += convex.MESH in t or (defer_boxes() and t in ([3, 3], [2, 3])) or (sbbt and t == [3, 3])
+    return n
+
+
+def has_defer(m):
+    """Whether the model has pairs the split forward computes in k_ccd (defer_pairs)."""
+    return defer_pairs(m) > 0
+
+
+CVQ_DEFAULT, CVQ_MAX = 64, 1024
+CVQ_VAR = "DK_CVQ_PER_WORLD"
+
+
+def cvq_per_world(m):
+    """The split forward's queue of deferred pairs (host.py CVQ_PER_WORLD: one pool of nworld * CVQ_PER_WORLD entries
+    for k_ccd): $DK_CVQ_PER_WORLD (1-4096), else the model's defer_pairs between CVQ_DEFAULT and CVQ_MAX (a world queues
+    each such pair at most once per substep, so the default holds every pair up to CVQ_MAX). The pairs past a full
+    pool are computed in k_pre_a (the same contacts: slower, never dropped). 8 bytes per entry, 72 with
+    forest_engine.terrain's box CCD in k_ccd. A terrain build's box robot geoms against terrain boxes are not
+    counted."""
+    v = os.environ.get(CVQ_VAR, "").strip()
+    if v:
+        if not v.isdigit() or not 1 <= int(v) <= 4096:
+            raise ValueError(f"${CVQ_VAR}={v!r}: an integer from 1 to 4096")
+        return int(v)
+    return min(max(defer_pairs(m), CVQ_DEFAULT), CVQ_MAX)
+
+
+def _cvq_header(m):
+    n = cvq_per_world(m)
+    if n == CVQ_DEFAULT:
+        return ""
+    return f"#define CVQ_PER_WORLD {n}  // the deferred pairs' queue per world (step.cvq_per_world)\n"
 
 
 def floor_geom(m):
@@ -455,6 +523,17 @@ def clamp_implicit():
     return g1_step.clamp_implicit()
 
 
+SPLIT_SHARED_MAX = (128, 576)
+
+
+def _split_cap_header(mc):
+    if mc <= SPLIT_SHARED_MAX[0]:
+        return ""
+    nc, nr = SPLIT_SHARED_MAX
+    return (f"#ifndef SPLIT_NCON  // (more than {nc} contacts: step._split_cap_header)\n#define SPLIT_NCON {nc}\n#endif\n"
+            f"#ifndef SPLIT_NEFC\n#define SPLIT_NEFC (NEFC < {nr} ? NEFC : {nr})\n#endif\n")
+
+
 def step_header(m, max_contacts=None, max_rows=None):
     from nablaengine.g1_engine import step as g1_step
     p, g, kdof = m.npair, len(collision_geoms(m)), max(max_support(m), 1)
@@ -465,7 +544,7 @@ def step_header(m, max_contacts=None, max_rows=None):
 #define NGEOMC {g}
 #define MAXCON {max_contacts or maxcon(m)}
 #define CPL ((MAXCON + 31) / 32)  // contacts per lane (lane l: contacts l, l + 32, ..)
-#define HAS_CONDIM4 {int(bool((m.pair_dim == 4).any()))}  // pairs with torsional friction: 6 pyramid rows, a 4th frame row
+{_split_cap_header(max_contacts or maxcon(m))}#define HAS_CONDIM4 {int(bool((m.pair_dim == 4).any()))}  // pairs with torsional friction: 6 pyramid rows, a 4th frame row
 #define CD (HAS_CONDIM4 ? 4 : 3)  // frame rows per contact: normal, two tangents (, the normal's angular row)
 #define CC (HAS_CONDIM4 ? 7 : 5)  // Hessian coefficients per contact
 #define CON_BITS (MAXCON > 127 ? 8 : 7)  // uniform_int's widths of a contact count (at most MAXCON) and a row count
@@ -477,7 +556,7 @@ __device__ const unsigned c_hcol[{len(hcol or [0])}] = {{{", ".join(map(str, hco
 #define BOX_BOX_CCD {0 if m.opt.disableflags & mujoco.mjtDisableBit.mjDSBL_NATIVECCD else 1}  // the model's box-box: native CCD (MuJoCo Warp's default) or the separating-axis primitive
 #define FLOOR_G {floor_geom(m)}  // the geom table index of the only plane (-1: none or several)
 {convex.header(m, collision_geoms(m))}#define HAS_DEFER {int(has_defer(m))}  // pairs for the split forward's k_ccd (step.has_defer)
-#define DEFER_BOX {int(defer_boxes())}  // box-box and capsule-box pairs among them ($DK_DEFER_BOX)
+{_cvq_header(m)}#define DEFER_BOX {defer_box_value(m)}  // box-box and capsule-box pairs among them ($DK_DEFER_BOX; 2: box-box, model_hooks.sbb_tape)
 #define NEFC {nefc(max_contacts or maxcon(m), m, max_rows)}
 #define EFC_BITS (NEFC > 255 ? 10 : 8)
 #define CON_WORDS 12  // the forward's contact table per contact: pair, dist, pos 3, normal 3, force 3 (world), normal force
@@ -554,6 +633,8 @@ struct Sim {
   float (*oforce)[3];  // null, or con_fo
   alignas(16) float cbuf[CHOL_CB];  // CHOL_SOLVE's scratch (chol_solve_bcast)
   float com[3], fric;
+//@@slot Sim.members
+//@@end Sim.members
   float fixq[NFIX > 0 ? NFIX : 1][4], fixx[NFIX > 0 ? NFIX : 1][3];  // the fixtures' placements (com words)
   float gx[NGEOMC][3], gq[NGEOMC][4];  // world poses of the collision geoms
   int ncon, nefc, unsupported;
@@ -1722,7 +1803,7 @@ __device__ __forceinline__ float row_cost(int z, float x, float D, float F) {  /
 }
 template <class S>
 __device__ __forceinline__ float row_floss(const S& s, int r) {  // frictionloss bound of row r (0 for the others)
-  return NFLOSS > 0 && r < NFLOSS ? c_floss[s.efc_a[r]] : 0.f;
+  return NFLOSS > 0 && r < NFLOSS ? @@acc:row_floss(r)@@ : 0.f;
 }
 
 // row cost derivative s'(x), curvature (D on the quadratic zone, else 0) and cost s(x)
@@ -2220,7 +2301,7 @@ __device__ void substep_pre(S& s, const float* ctrl, int lane, float* rec) {
   }
   if (lane == 0) {
     s.Q[0][0] = 1.f; s.Q[0][1] = s.Q[0][2] = s.Q[0][3] = 0.f;
-    for (int k = 0; k < 3; k++) { s.X[0][k] = s.W[0][k] = s.V[0][k] = s.AL[0][k] = 0.f; s.A[0][k] = -c_grav[k]; }  // gravity
+    for (int k = 0; k < 3; k++) { s.X[0][k] = s.W[0][k] = s.V[0][k] = s.AL[0][k] = 0.f; s.A[0][k] = -@@acc:gravity(k)@@; }  // gravity
     // as the world's acceleration: the trees with a hinge / slide root
     s.nefc = 0;  // s.unsupported accumulates over substeps; the caller clears it
     if (PHASE != 2) {  // (PHASE 2: the caller loaded the collision's contacts)
@@ -2316,7 +2397,7 @@ __device__ void substep_pre(S& s, const float* ctrl, int lane, float* rec) {
         for (int t = 0; t < 3; t++) { aw[a][t] = s.W[k][t]; av[a][t] = s.V[k][t]; }
       }
     apply_inertia(Jb, sw, sv, n, f);
-    s.M[TRI(j, j)] = dot3(sw, n) + dot3(sv, f) + c_armature[j];
+    s.M[TRI(j, j)] = dot3(sw, n) + dot3(sv, f) + @@acc:dof_armature(j)@@;
 #pragma unroll
     for (int a = 0; a < 12; a++)
       if (a < na) s.M[TRI(j, ad[a])] = dot3(aw[a], n) + dot3(av[a], f);
@@ -2337,7 +2418,7 @@ __device__ void substep_pre(S& s, const float* ctrl, int lane, float* rec) {
       apply_inertia(J1, sw, sv, n, f);
       for (int i = 0; i <= j; i++) {
         dof_motion(b, i, q1, O, O, kw, kv);
-        s.M[TRI(r0 + j, r0 + i)] = dot3(kw, n) + dot3(kv, f) + (i == j ? c_armature[r0 + j] : 0.f);
+        s.M[TRI(r0 + j, r0 + i)] = dot3(kw, n) + dot3(kv, f) + (i == j ? @@acc:dof_armature(r0 + j)@@ : 0.f);
       }
     }
   }
@@ -2351,13 +2432,14 @@ __device__ void substep_pre(S& s, const float* ctrl, int lane, float* rec) {
     float wv = 1.f;  // the joint limit's weight of the implicit kv, with the force's sign (1: not clamped there)
 #endif
     if (i < NV) {
+//@@own actuator.force_model
       float act = 0.f;
       const int a = ACT_OF(i);
       if (a >= 0) {  // MuJoCo Warp's order: ctrl clamped to ctrlrange, gain ctrl + bias, actuator forcerange, then the
         // joint's actfrcrange
         float u = fminf(fmaxf(ctrl[a], c_ctrlr[2 * i]), c_ctrlr[2 * i + 1]);
         uclamp = u != ctrl[a];  // (the adjoint: no ctrl gradient)
-        act = c_kp[i] * u - c_kq[i] * s.qpos[DQADR(i)] - c_kv[i] * s.qvel[i];
+        act = @@acc:act_kp(i)@@ * u - @@acc:act_kq(i)@@ * s.qpos[DQADR(i)] - @@acc:act_kv(i)@@ * s.qvel[i];
         aclamp = act <= -c_afrc[i] || act >= c_afrc[i];  // MuJoCo Warp: no implicit kv at the forcerange
         act = fminf(fmaxf(act, -c_afrc[i]), c_afrc[i]);
         clamp = aclamp || act <= -c_frclim[i] || act >= c_frclim[i];  // at the limit: MuJoCo Warp's actuator_lam test
@@ -2367,11 +2449,12 @@ __device__ void substep_pre(S& s, const float* ctrl, int lane, float* rec) {
 #endif
         act = fminf(fmaxf(act, -c_frclim[i]), c_frclim[i]);
       }
+//@@end actuator.force_model
 #if DK_CLAMP_IMPLICIT == 2
       s.kvw[i] = wv;
       if (rec) __stcs(rec + OFF_KVW + i, wv);
 #endif
-      s.qsm[i] = act - c_damp[i] * s.qvel[i] - s.qsm[i];
+      s.qsm[i] = act - @@acc:dof_damping(i)@@ * s.qvel[i] - s.qsm[i];
     }
     {  // the dofs whose implicit kv is off (actuator force at its forcerange), for substep_post; tape: that mask and
        // the ctrl-clamp mask
@@ -2876,9 +2959,9 @@ __device__ void substep_post(S& s, int iterations, int lane, int* niter_out, flo
   for (int i = lane; i < NV; i += 32) {  // kv off at the actuator forcerange (substep_pre's kvoff), damping always
     const bool off = (s.kvoff[i >> 5] >> (i & 31)) & 1u;
 #if DK_CLAMP_IMPLICIT == 2
-    s.L[TRI(i, i)] += h * ((off ? 0.f : c_kv[i] * fabsf(s.kvw[i])) + c_damp[i]);
+    s.L[TRI(i, i)] += h * ((off ? 0.f : @@acc:act_kv(i)@@ * fabsf(s.kvw[i])) + @@acc:dof_damping(i)@@);
 #else
-    s.L[TRI(i, i)] += h * ((off ? 0.f : c_kv[i]) + c_damp[i]);
+    s.L[TRI(i, i)] += h * ((off ? 0.f : @@acc:act_kv(i)@@) + @@acc:dof_damping(i)@@);
 #endif
     s.tmp[i] = s.Ma[i];
   }
@@ -2959,7 +3042,11 @@ struct SimNT {  // substep_post: Newton, implicitfast; capacity NC contacts, NR 
   unsigned short con_row[NC];
   unsigned char con_dim[NC], con_nrow[NC], con_nd[NC];
   float *qpos, *qvel;  // the kernel's outputs (implicitfast only)
+//@@slot SimNT.hand
+//@@end SimNT.hand
   const float *qsm, *qacc0, *con_mu, *efc_aref;  // in Hand
+//@@slot SimNT.members
+//@@end SimNT.members
   const int* con_pair;
   const float (*con_J)[CD][KDOF];
   const unsigned char (*con_dof)[KDOF];
@@ -2981,8 +3068,12 @@ typedef SimNT<MAXCON, NEFC> SimNfull;  // the worlds beyond it (Hand::big)
 
 struct Hand {
   float M[NTRI], qsm[NV], qacc0[NV];
+//@@slot Hand.members
+//@@end Hand.members
 #if HAS_DEFER
   float gx[NGEOMC][3], gq[NGEOMC][4];  // k_pre_a's geom poses, for k_ccd
+//@@slot Hand.defer
+//@@end Hand.defer
   unsigned char con_slot[MAXCON];
 #endif
   float efc_D[NEFC], efc_aref[NEFC];
@@ -3022,6 +3113,8 @@ struct SimP {  // substep_pre: smooth dynamics, qacc_smooth, collision, contact 
   float* M;  // in Hand (the stores of the CRB, the loads of qacc_smooth's factorization)
   float qpos[NQ], qvel[NV], zero[NV], qsm[NV], qacc0[NV];
   float com[3], fric;
+//@@slot SimP.members
+//@@end SimP.members
   float fixq[NFIX > 0 ? NFIX : 1][4], fixx[NFIX > 0 ? NFIX : 1][3];  // the fixtures' placements (com words)
   int ncon, nefc, unsupported, min_nu_bits, nefc_dof;
   int con_pair[MAXCON], con_dim[MAXCON], con_row[MAXCON], con_nrow[MAXCON], con_nd[MAXCON];
@@ -3079,6 +3172,9 @@ def object_hooks(src, hooks, terrain, m=None):
     """src with the object hooks (OBJECT_*_HOOKS) of a terrain build with object slots, else unchanged (m: the model;
     the host text of a terrain build with deferred pairs gets forest_engine.terrain's Hand hooks too)."""
     if terrain is None:
+        if m is not None and hooks == OBJECT_HOST_HOOKS:
+            from nablaengine.forest_engine import model_hooks
+            return model_hooks.sbb_tape_host(src, m)
         return src
     from nablaengine.forest_engine import terrain as _terrain
     return _terrain.object_hooks(src, hooks, terrain, m)

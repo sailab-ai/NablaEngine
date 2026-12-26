@@ -323,7 +323,9 @@ def forest_hold_defines(target=None, text="", options=()):
     chol_solve_bcast_wide unless $DK_FOREST_CHOL_WIDE is 1; ['-DDK_CCD_COOP=0'] (native-CCD box-box contacts: their VJP
     passes on the contact's lane as before, forest_engine.ccd_coop) for a text with that pass unless $DK_FOREST_CCD_COOP
     is 1; ['-DDK_FREE_GYRO=0'] (standalone free bodies in implicitfast without MuJoCo 3.17's gyroscopic block, as
-    before, forest_engine.free_gyro) for a text with that block unless $DK_FOREST_FREE_GYRO is 1. A caller's own option
+    before, forest_engine.free_gyro) for a text with that block unless $DK_FOREST_FREE_GYRO is 1;
+    ['-DTERRAIN_DEFER_BOX=0'] (box robot geoms' terrain CCD in k_pre and replayed by the adjoint, as before,
+    forest_engine.terrain.defer_box_geoms) for a text with it unless $DK_TERRAIN_DEFER_BOX is 1. A caller's own option
     of the same macro wins. [] on every other target."""
     target = target or arch()
     if target not in FOREST_HOLD_TARGETS:
@@ -355,6 +357,9 @@ def forest_hold_defines(target=None, text="", options=()):
         raise ValueError(f"${FOREST_FREE_GYRO_VAR}={g!r}: must be 0 or 1")
     if "DK_FREE_GYRO" in text and g == "0" and not own("DK_FREE_GYRO"):
         out.append("-DDK_FREE_GYRO=0")
+    if "#ifndef TERRAIN_DEFER_BOX" in text and (os.environ.get("DK_TERRAIN_DEFER_BOX") or "").strip() != "1" \
+            and not own("TERRAIN_DEFER_BOX"):
+        out.append("-DTERRAIN_DEFER_BOX=0")
     return out
 
 

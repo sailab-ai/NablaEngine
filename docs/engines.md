@@ -59,11 +59,11 @@ terrain object slots, parameters) after the COM offset.
 
 | | G1 engine | forest engine |
 |---|---|---|
-| Structure | one free tree, one hinge per body, at most 63 bodies, 7 <= nv <= 64 | any number of trees; free roots, hinges, slides; up to 128 bodies and 128 dofs (beyond 64: experimental) |
+| Structure | one free tree, one hinge per body, at most 63 bodies, 7 <= nv <= 64 | any number of trees; free roots, hinges, slides; up to 128 bodies and 128 dofs (beyond 64: experimental); up to 128 hinge / slide ancestors per body |
 | Actuators | one position servo per hinge, gear 1, no forcerange | motors, position and velocity servos (affine bias), at most one per dof; tendon actuators; muscles and activation dynamics (experimental) |
 | ctrl | not clamped to ctrlrange | clamped to ctrlrange (zero gradient where clamped) |
 | Integrator | implicitfast | implicitfast, Euler (with or without eulerdamp) |
-| Passive forces | damping, armature, frictionloss (one solref / solimp for all dofs) | also joint springs, gravity compensation, tendon stiffness / damping / armature, per-dof frictionloss impedance |
+| Passive forces | damping, armature, frictionloss (one solref / solimp for all dofs) | also joint springs, gravity compensation, tendon stiffness / damping / armature / frictionloss, per-dof frictionloss impedance, fluid forces |
 | Joint limits | hinge limits, one solref / solimp | hinge and slide limits, each joint's own solref / solimp |
 | Contact geoms | plane, sphere, capsule, box, cylinder, convex mesh | the same plus ellipsoids; every pair of these types |
 | Contact margins | 0 only | MuJoCo's margin and gap (convex pairs: experimental) |
@@ -76,7 +76,8 @@ terrain object slots, parameters) after the COM offset.
 | `com_body` default | `torso_link` | none |
 | Kinematics outputs | yes | models with one free tree; on other models through `dyn_query` (`info["kinematics_error"]`) |
 | BAM servo model | yes | yes, without deferred (mesh) pairs, at most 64 dofs |
-| Per-world `foot_torsional` / `object_size`, `gravity`, `xfrc`, `actuator_kp` / `actuator_kv` | `foot_torsional` only | all but `foot_torsional` |
+| Per-world `foot_torsional` / `object_size`, `gravity`, `xfrc`, `actuator_kp` / `actuator_kv`, contact materials, object pool | `foot_torsional` only | all but `foot_torsional` |
+| Exact constraint diagonal, fixed-ratio mimic joints | no | yes (below; [equality.md](equality.md)) |
 
 Neither engine takes ball joints, more than 128 bodies or dofs, condim 6 (rolling friction), or height fields as contact
 pair geoms. For condim 6, `envs.convert.to_engine(condim6_to=3)` converts the pairs to condim 3 explicitly (with a
@@ -84,8 +85,19 @@ warning). Height fields go through a terrain build ([terrain.md](terrain.md)), o
 `envs.convert.to_engine(drop_types=(mjGEOM_HFIELD,))` drops their pairs where they are decoration. `to_engine` freezes
 mocap bodies at their model pose.
 
-The interface defaults for `substeps` / `iterations` (4 / 10) are mjlab's. For other models pass
+`step`, `make_step` and `EnginePhysics` default to 4 substeps and 10 iterations, the G1's paper and benchmark
+configuration, whatever the model's `opt.iterations` says (mjlab's G1 model file has 5; a `SolverSettingWarning` says
+so once); `iterations="model"` runs the model's value. `opt.tolerance` stays the model's. For other models pass
 `iterations=m.opt.iterations` and the model's own control step.
+
+On the forest engine the Newton solve also ends after the first step that changes no constraint row's zone: that step
+has reached the minimizer of the solver's piecewise-quadratic cost, so the next refinement step is skipped. This is
+the default since 1.1.0 (`DK_NEWTON_ZONE_STOP=1`); results change at float32 rounding level, and
+`DK_NEWTON_ZONE_STOP=0` restores the earlier results bitwise. Measured on a B300 (4096 worlds, 10 iterations; G1,
+Microduck, H1, Go2): forward 9-13% faster, forward + backward 5-8.5% faster.
+
+If the solve often runs out of iterations, the first step function warns once (`NonConvergenceWarning`,
+[api.md](api.md), "Diagnostics and capacities").
 
 ## Speed of the two engines
 
@@ -149,7 +161,55 @@ is refused.
 ### Contact-gradient surrogates (experimental)
 
 Backward-only relaxations for contact-rich scenes: `init(contact_surrogate=True)`, then `cone_mu` and `impulse_clip` on
-`make_step` / `step` / `backward`. The defaults give the exact adjoint. Pyramidal cone only. See [api.md](api.md).
+`make_step` / `step` / `backward`. The defaults give the exact adjoint. Pyramidal cone only. See [api.md](api.md) and
+"Contact gradients: limitations and smoothing options" below.
+
+### Fluid forces
+
+MuJoCo's fluid models, forward and gradients, under Euler and implicitfast. Set `opt.density`, `opt.viscosity` and
+`opt.wind` in the model:
+
+- **inertia-box model**: every body with mass gets a box from its inertia, with quadratic and viscous drag; the wind
+  is subtracted from the velocity;
+- **ellipsoid model**: geoms with `fluidshape="ellipsoid"` use MuJoCo's ellipsoid model (added mass, Magnus and
+  Kutta lift, viscous, blunt and slender drag, angular drag).
+
+Under implicitfast the drag's velocity derivative is added to the update's matrix, as MuJoCo does; Euler keeps the
+drag explicit. When `envs.convert.to_engine` fuses jointless bodies, the converted model keeps the source model's
+drag boxes and ellipsoids, so the engine applies the source's drag. `to_engine(fluid="drop")` removes the fluid
+forces. A model without fluid forces builds the same code as before.
+
+Limits: a body with box drag may have up to 128 dofs on its chain, a body with ellipsoid drag up to 32; beyond 64
+dofs under implicitfast only on chains whose mass matrix is factored densely (a long serial chain). Not with noslip,
+BAM, the latency mode (`DK_FOREST_LATENCY=1`) or the exact constraint diagonal.
+
+Measured (one substep, 64 states per scene): inertia-box scenes against MuJoCo Warp, per-world velocity change dv
+median relative error 0 to 8.7e-7; ellipsoid scenes against MuJoCo C, 3.0e-7 to 8.8e-7. Gradients against float64
+MuJoCo C central differences: median relative error 4.1e-8 to 1.4e-6.
+
+#### Per-axis linear drag
+
+The inertia-box model's viscous term is isotropic. A slender body at low Reynolds number has a larger drag normal to
+its axis than along it (resistive-force drag), which is what lets a travelling bending wave propel it. Custom
+numerics give one linear coefficient per box axis:
+
+```xml
+<custom>
+  <!-- body frame: force x, y, z (N s/m), torque x, y, z (N m s) -->
+  <numeric name="nablaengine_fluid_linear" size="6" data="1 10 10 0.01 0.01 0.01"/>  <!-- every box -->
+  <numeric name="nablaengine_fluid_linear_head" size="6" data="2 20 20 0.02 0.02 0.02"/>  <!-- body "head" -->
+</custom>
+```
+
+- A box with coefficients gets f_i = -c_f,i v_i and t_i = -c_t,i w_i in its frame in place of the isotropic viscous
+  term; the quadratic density term stays. A segment along its body's x axis takes `[c_t, c_n, c_n, c_r, c_r, c_r]`.
+- The coefficients must be diagonal in the box frame (`ValueError` otherwise). Density and viscosity may be 0: then
+  only boxes with coefficients have drag.
+- Forest engine only, forward and gradients, on chains up to 128 dofs. MuJoCo ignores these numerics. Coefficients
+  equal to the isotropic viscous term give bitwise the same steps and gradients as `opt.viscosity` alone.
+
+Measured on a 24-capsule chain against a float64 reference of the same drag (one control step, 64 states): qvel
+median relative error 3.3e-6 to 4.6e-6, VJP median 3.6e-5 to 4.2e-5.
 
 ## Large models (experimental)
 
@@ -163,6 +223,18 @@ dofs or more than 64 bodies are experimental. What changes:
 - not available beyond 64 bodies: kinematics outputs, `invweight0="per_world"`, noslip.
 
 Measured: exact-mode gradients against float64 MuJoCo C, median relative error 1e-4 to 3e-4 on 65- and 113-dof scenes.
+
+### Deep chains
+
+A body may have up to 128 hinge / slide ancestors (40 before 1.1.0), for long serial chains (a snake, a worm, a rope
+of links). Beyond 40 the mass matrix's rows walk the parents instead of reading an ancestor table; the arithmetic and
+its order are the same. A planar serial chain of N segments (`envs.convert.to_engine` gives nv = N + 2) is admitted up
+to N = 125 and checked up to N = 98. Models with at most 40 ancestors per body build the same code as before.
+
+Measured (one control step from 64 MuJoCo C states, qvel median relative error against float64 MuJoCo C): 5.1e-6 at
+42 dofs, 3.8e-6 to 5.2e-6 at 66, 6.0e-6 to 6.5e-6 at 100. Step time grows quickly with chain length (the mass matrix is
+dense on a serial chain): V100 (shared, indicative), 4096 worlds, per-axis drag, 4 substeps, forward 5.1 ms at 26
+dofs, 48 ms at 66, 248 ms at 100.
 
 ### Contact supports beyond 32 dofs (experimental)
 
@@ -199,10 +271,66 @@ against float64 MuJoCo C, median relative error 1.1e-5.
 ## Terrain on the forest engine
 
 Terrain builds (`init(terrain=)`, `set_terrain`, `raycast`, object slots, `nablaengine.sensors`) run on both engines. On
-the forest engine they take single-tree models (route a G1-class model with `engines.prefer_forest(m)` or
-`DK_ENGINE=forest`), with fixtures, the mid-phase and the model's own sphere-box / capsule-box pairs. Moving object
-slots, slot and terrain materials and sand are forest-only ([terrain.md](terrain.md), [sensors.md](sensors.md)).
+the forest engine (route a G1-class model with `engines.prefer_forest(m)` or `DK_ENGINE=forest`) they also take models
+with several trees, such as a robot and a free object ([terrain.md](terrain.md), "Multi-tree models"), box robot
+geoms, fixtures, the mid-phase and the model's own sphere-box / capsule-box pairs. Moving object slots, slot and
+terrain materials and sand are forest-only ([terrain.md](terrain.md), [sensors.md](sensors.md)).
 Measured against the G1 engine on the same inputs: the same contact sets, qvel median relative difference 1.5e-7.
+
+## Exact constraint diagonal
+
+MuJoCo regularizes each constraint row with R = (1 - imp) / imp * diagA. By default diagA is an approximation from the
+`invweight0` constants computed at `qpos0`. With MuJoCo's flag `mjENBL_DIAGEXACT`, diagA is the exact diagonal of
+J M^-1 J' at the current state (M with armature). The forest engine does the same, forward and adjoint, when the model
+has the flag or the build asks for it:
+
+```xml
+<option><flag diagexact="enable"/></option>
+```
+
+```python
+info = jax_ffi.init(model=m, foot_pairs=fp, params=PhysicsParams(diagexact=True))   # also torch_ffi.init
+```
+
+- Default: off. With the flag the results differ from the default build; without it the generated code is
+  unchanged.
+- Rows: joint limits and dof frictionloss rows, contacts (pyramidal and elliptic cones, condim 1, 3, 4), joint and
+  tendon equality rows, tendon limit and frictionloss rows (fixed tendons), as MuJoCo 3.17.
+- Gradients are exact, including the diagonal's dependence on the state and on the mass parameters the build
+  differentiates (`dof_armature`, `torso_mass`, `torso_inertia`, `body_inertial`).
+- Not with: the G1 engine, Metal, condim 6, connect equalities, spatial tendons, contact margins, more than 31 bodies
+  or 64 dofs, noslip, fluid forces, fixtures, deferred (mesh) pairs, per-geom inverse weights,
+  `invweight0="per_world"` / `"per_world_mass"`, terrain, BAM, `contact_surrogate`, `contact_grad`, the latency mode,
+  the fused forward, `DK_CONTACT_REFRESH` > 1 and `DK_CLAMP_IMPLICIT=2`.
+
+Checked against MuJoCo C with the flag (MuJoCo Warp has no such mode) on box, arm (with equality and tendon rows) and
+G1 scenes: the rows' D median relative error 7e-8 to 2e-6.
+
+## Contact gradients: limitations and smoothing options
+
+The gradient of a step is the exact derivative of that step at its state, with the contact set and each row's zone
+held fixed. It does not see contacts that have not happened yet, and it jumps where the contact set changes:
+
+- **Onset.** MuJoCo's soft contacts start with a finite force (solimp `dmin`, 0.9 by default, plus damping on the
+  approach velocity). When the first contact moves from one substep to the next, the trajectory jumps, and that jump
+  is in no per-state derivative. Averaged over states, per-state gradients can then differ from the slope of the
+  averaged objective, even in sign, where onsets dominate (an uncontrolled drop, a fast impact).
+- **Before contact.** A geom that is about to touch gets no gradient towards the contact.
+
+A linearized correction of the onset jump fixes the gradient in single cases (for example a knee striking the
+ground), but it did not make policy learning more efficient in our tests. It is not part of the engine.
+
+What the engine offers instead:
+
+| option | effect | where |
+|---|---|---|
+| solimp `dmin`, `width` (per pair, or per world with `foot_solimp` / `material_solimp`) | a small `dmin` makes the onset force start near zero and grow over `width`; per-state gradients and the averaged objective then agree, at the cost of changed contact physics | model, [api.md](api.md) "Per-world physics parameters" |
+| contact margin (`margin`, `gap`) | a contact becomes a constraint while dist < margin, so rows exist before touching; with a small `dmin` they start with little force | model, "Contact margins" above |
+| `contact_surrogate` (`cone_mu`, `impulse_clip`) | backward-only relaxations: smooth sensitivities for inactive rows and stick / slip switches, and a bound on large impulses; the forward is unchanged | [api.md](api.md), "Contact-gradient surrogates" |
+| distance queries (`dist_query`) | signed distances and closest points of chosen geom pairs, with a VJP, also before contact, for a distance term in your objective | [api.md](api.md), "Distance queries" |
+
+Changing `dmin`, `width` or a margin changes the simulated physics, the surrogates change only the gradient, and a
+distance term changes only your objective.
 
 ## Collision mid-phase (experimental)
 
@@ -233,6 +361,9 @@ both (the defaults differ). `DK_FIXTURES` sets the G1 engine's default model; th
 - `scripts/identity_gate.py`: the G1 engine's default builds are unchanged.
 - `scripts/velocity_servo_check.py`: velocity servos against float64 MuJoCo C.
 - `scripts/forest/`: the forest engine's feature checks (frictionloss, solref forms, margins, free bodies, large models,
-  contact supports).
+  contact supports, contact capacity above 128, the deferred-pair queue, fixed-ratio mimic joints, the `object_size`
+  gradient, contact refresh).
+- `scripts/compat_check.py`, `scripts/compat_pairs.py`: the feature compatibility table and its pairwise check
+  ([compatibility.md](compatibility.md)).
 - `scripts/collision/`: cylinder and ellipsoid pairs, the mid-phase.
 - `scripts/forest_terrain_check.py`: terrain builds on the forest engine against the G1 engine.

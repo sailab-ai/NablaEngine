@@ -5,7 +5,6 @@ from nablaengine.sensors.robot_mesh import LEAF, bvh
 
 
 def main():
-    # Exponential spacing makes SAH peel off a few distant triangles at a time.
     tris = np.zeros((201, 3, 3), np.float32)
     tris[:, :, 0] = np.exp2(np.arange(-100, 101))[:, None]
     tris[:, 1, 1] = tris[:, 2, 2] = 1

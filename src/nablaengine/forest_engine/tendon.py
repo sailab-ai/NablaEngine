@@ -91,6 +91,15 @@ def passive(m):
     return [t for t in range(m.ntendon) if (k and m.tendon_stiffness[t] > 0) or (d and m.tendon_damping[t] > 0)]
 
 
+def friction(m):
+    """The tendons with frictionloss rows (tendon_frictionloss > 0; none when the flags disable FRICTIONLOSS or
+    CONSTRAINT), in tendon order (MuJoCo's row order)."""
+    D = mujoco.mjtDisableBit
+    if _flag(m, D.mjDSBL_FRICTIONLOSS) or _flag(m, D.mjDSBL_CONSTRAINT):
+        return []
+    return [t for t in range(m.ntendon) if m.tendon_frictionloss[t] > 0]
+
+
 def stiffness(m, t):
     return 0.0 if _flag(m, mujoco.mjtDisableBit.mjDSBL_SPRING) else float(m.tendon_stiffness[t])
 
@@ -163,8 +172,9 @@ def check_actuators(m):
 
 
 def used(m):
-    """The tendons the engine reads (equality objects, limited, passive, armature, actuators), ascending."""
-    s = set(limited(m)) | set(passive(m)) | set(armature(m)) | {t for _, t in actuators(m)}
+    """The tendons the engine reads (equality objects, limited, passive, armature, frictionloss, actuators),
+    ascending."""
+    s = set(limited(m)) | set(passive(m)) | set(armature(m)) | set(friction(m)) | {t for _, t in actuators(m)}
     for r in tendon_eqs(m):
         s |= {r["t1"]} | ({r["t2"]} if r["t2"] >= 0 else set())
     return sorted(s)
@@ -209,9 +219,6 @@ def check(m):
                 j = int(m.wrap_objid[w])
                 if int(m.jnt_type[j]) not in (int(J.mjJNT_HINGE), int(J.mjJNT_SLIDE)):
                     bad.append((name(t), "a joint other than hinge / slide"))
-        if m.tendon_frictionloss[t] > 0 and not _flag(m, mujoco.mjtDisableBit.mjDSBL_FRICTIONLOSS) \
-                and not _flag(m, mujoco.mjtDisableBit.mjDSBL_CONSTRAINT):
-            bad.append((name(t), "tendon frictionloss (no frictionloss rows in the forest adjoint)"))
         if _is_fixed(m, t) and m.tendon_length0[t] != 0:
             bad.append((name(t), "tendon_length0 != 0 (joint refs: the converter folds them)"))
         if t in limited(m):
@@ -341,7 +348,24 @@ def header(m):
                 "ctrlrange")
             + (_spatial_header(m, ts, kt, acts, implicit) if sb else "")
             + (_muscle_header(m, acts) if sb and _muscle_on(m) else "")
-)
+            + _friction_header(m, tix))
+
+
+def _friction_header(m, tix):
+    fs = friction(m)
+    if not fs:
+        return ""
+    n = len(fs)
+    tab = lambda typ, nm, k, vals, note="": (f"__device__ const {typ} {nm}[{k * n}] = {{{vals}}};"
+                                             + (f"  // {note}" if note else "") + "\n")
+    F = EQ._floats
+    return (f"#define NTF {n}  // tendon frictionloss rows (kind 9), the last NTF of the NEQR rows "
+            "(forest_engine.tendon)\n"
+            + tab("int", "c_tft", 1, EQ._ints(tix[t] for t in fs), "tendon frictionloss row: the tendon")
+            + tab("float", "c_tfloss", 1, F(m.tendon_frictionloss[t] for t in fs), "its bound (tendon_frictionloss)")
+            + tab("float", "c_tfsolref", 2, F(x for t in fs for x in m.tendon_solref_fri[t]))
+            + tab("float", "c_tfsolimp", 5, F(x for t in fs for x in m.tendon_solimp_fri[t]))
+            + tab("float", "c_tfinvw", 1, F(m.tendon_invweight0[t] for t in fs)))
 
 
 def _muscle_on(m):
@@ -623,6 +647,73 @@ __device__ __noinline__ void adj_tendon(Adj& s, int lane, bool jtf) {
 """
 
 
+TF_JTF_AT = "  for (int r = s.nefc_dof + NEQR; r < s.nefc && s.efc_kind[r] == 7; r++) {\n    const float c = c_tcd"
+TF_JTF = """  for (int k = 0; k < NTF; k++) {  // the tendon frictionloss rows (kind 9, the last NTF of the NEQR rows)
+    const float c = c_tcd[NV * c_tft[k] + i];
+    if (c != 0.f) acc += c * f[s.nefc_dof + NEQR - NTF + k];
+  }
+"""
+TF_HESS_AT = ("  for (int r = s.nefc_dof + NEQR; r < s.nefc && s.efc_kind[r] == 7; r++) {\n"
+              "    float ds, dd, cost;\n")
+TF_HESS = """  for (int k = 0; k < NTF; k++) {  // the tendon frictionloss rows on their quadratic piece
+    const int r = s.nefc_dof + NEQR - NTF + k;
+    float ds, dd, cost;
+    row_eval(s, r, s.efc_jar[r], &ds, &dd, &cost);
+    if (dd != 0.f) {
+      const int t = c_tft[k], nd = c_tnd[t];
+      const unsigned char* d = c_tdof + KTEN * t;
+      const float* c = c_tco + KTEN * t;
+      if (lane < nd) {
+        const float g = dd * c[lane];
+        for (int b = 0; b <= lane; b++) s.L[TRI(d[lane], d[b])] += g * c[b];
+      }
+    }
+    __syncwarp();
+  }
+"""
+TF_ADJ_AT = "    int r = NFLOSS + (((unsigned)s.hdr >> 18) & 63u) + NEQR;  // the first tendon limit row\n"
+TF_ADJ = """    for (int k = 0; k < NTF; k++) {  // the tendon frictionloss rows (pos 0; the tape's zone bit)
+      const int r = NFLOSS + (((unsigned)s.hdr >> 18) & 63u) + NEQR - NTF + k;
+      const bool quad = (s.zone[r >> 5] >> (r & 31)) & 1u;
+      const int t = c_tft[k], nd = c_tnd[t];
+      const unsigned char* d = c_tdof + KTEN * t;
+      const float* c = c_tco + KTEN * t;
+      float ri[6], ca = 0.f, cv = 0.f, cl = 0.f;
+      adj_row_impedance(c_tfsolref + 2 * k, c_tfsolimp + 5 * k, 0.f, c_tfinvw[k], ri);
+      for (int q = 0; q < nd; q++) { ca += c[q] * s.a[d[q]]; cv += c[q] * s.v[d[q]]; cl += c[q] * s.lam[d[q]]; }
+      const float b = ri[1], D = ri[4], x = ca + b * cv;
+      const float ds = quad ? D * x : (x > 0.f ? c_tfloss[k] : -c_tfloss[k]);  // the cost's slope: the force is -ds
+      if (quad)
+        for (int q = 0; q < nd; q++) s.Pv[d[q]] += D * b * cl * c[q];
+@W@#ifdef DK_ADJ_DEBUG
+      if (jtf)
+        for (int q = 0; q < nd; q++) s.jtf[d[q]] += -ds * c[q];
+#endif
+      (void)ds;
+    }
+"""
+TF_ADJ_W = """      if (c_tsgn[t] != 0) {  // J's weight (forest_engine.spatial): the row's Psi = ds (J . lam)
+        float* w = s.tw + KTEN * t;
+        for (int q = 0; q < nd; q++) w[q] += (quad ? D * cl * (s.a[d[q]] + b * s.v[d[q]]) : 0.f) + ds * s.lam[d[q]];
+      }
+"""
+
+
+def device(m):
+    """DEVICE with the tendon frictionloss rows' J' f and Hessian (a build with such rows; else DEVICE)."""
+    if not friction(m):
+        return DEVICE
+    d = _sub(DEVICE, TF_JTF_AT, TF_JTF + TF_JTF_AT)
+    return _sub(d, TF_HESS_AT, TF_HESS + TF_HESS_AT)
+
+
+def adj_device(m):
+    """ADJ_DEVICE with the tendon frictionloss rows (a build with such rows; else ADJ_DEVICE)."""
+    if not friction(m):
+        return ADJ_DEVICE
+    return _sub(ADJ_DEVICE, TF_ADJ_AT, TF_ADJ.replace("@W@", TF_ADJ_W if spatial_build(m) else "") + TF_ADJ_AT)
+
+
 def _sub(text, a, b, count=1):
     assert text.count(a) == count, f"forest tendon: {text.count(a)} x {a[:80]!r}"
     return text.replace(a, b)
@@ -663,16 +754,28 @@ JOB_TL = """      const bool tlr = !con && j >= ndof - ntl;  // a tendon limit r
 """
 
 
+JOB_TF_AT = "        if (e >= NEQJ + 3 * NEQC) {  // tendon equality\n"
+JOB_TF = """        if (e >= NEQR - NTF) {  // tendon frictionloss (pos 0, k 0: aref = -b J qvel)
+          const int f = e - (NEQR - NTF);
+          pos = 0.f; eqpos = 0.f;
+          eqvel = ten_jv(s.qvel, c_tft[f]);
+          iw = c_tfinvw[f];
+          sref = c_tfsolref + 2 * f; simp = c_tfsolimp + 5 * f;
+        } else
+"""
+
+
 def hooks(m):
     """The forward's edits for a tendon build: forest_engine.equality's connect-build hooks (NEQC possibly 0) with the
     tendon rows, then the passive force, the armature and the implicit damping."""
-    base = list(EQ.hooks_connect(m, extra_rows=len(tendon_eqs(m))))
+    tf = bool(friction(m))
+    base = list(EQ.hooks_connect(m, extra_rows=len(tendon_eqs(m)) + len(friction(m))))
     out = []
     for a, b in base:
         if a == "#define NFLOSS ":
             b = b.replace("#define NFLOSS ", header(m) + "#define NFLOSS ")
         elif a.startswith("template <class T> struct dk_is_ptr"):
-            b = b.replace("template <class T> struct dk_is_ptr", DEVICE + "template <class T> struct dk_is_ptr", 1)
+            b = b.replace("template <class T> struct dk_is_ptr", device(m) + "template <class T> struct dk_is_ptr", 1)
         elif "eq_jtf(s, f, lane + 32 * t, acc[t]);" in b:
             b = _sub(b, "eq_jtf(s, f, lane + 32 * t, acc[t]);",
                      "{ eq_jtf(s, f, lane + 32 * t, acc[t]); ten_jtf(s, f, lane + 32 * t, acc[t]); }")
@@ -686,29 +789,40 @@ def hooks(m):
             b = _sub(b, "s.nefc_dof = ndof - NEQR;", "s.nefc_dof = ndof - NEQR - ntl;")
         elif a == "    if (kind == 0) val = v[a];\n":
             b = ("    if (kind == 7) val = b * ten_jv(v, c_tlt[a]);  // tendon limit row (forest_engine.tendon)\n"
-                 "    else if (kind == 8) val = et_jv(s.qpos, a, v);  // tendon equality row\n    else " + b.lstrip())
+                 + ("    else if (kind == 9) val = ten_jv(v, c_tft[a]);  // tendon frictionloss row\n" if tf else "")
+                 + "    else if (kind == 8) val = et_jv(s.qpos, a, v);  // tendon equality row\n    else " + b.lstrip())
+        elif tf and a == "  return NFLOSS > 0 && r < NFLOSS ? @@acc:row_floss(r)@@ : 0.f;\n":
+            b = ("  if ((unsigned)(r - s.nefc_dof - (NEQR - NTF)) < (unsigned)NTF) return c_tfloss[s.efc_a[r]];  // tendon "
+                 "frictionloss rows (forest_engine.tendon)\n" + b)
         elif a == EQ.ROWS_INSERT_AT:
             b = _sub(b, "    else { s.efc_kind[r] = 6; s.efc_a[r] = c; s.efc_b[r] = e - NEQJ - 3 * c; }\n",
                      "    else if (e < NEQJ + 3 * NEQC) { s.efc_kind[r] = 6; s.efc_a[r] = c; s.efc_b[r] = e - NEQJ - 3 * c; }\n"
-                     "    else { s.efc_kind[r] = 8; s.efc_a[r] = e - NEQJ - 3 * NEQC; s.efc_b[r] = 0; }  // tendon\n")
+                     + ("    else if (e >= NEQR - NTF) { s.efc_kind[r] = 9; s.efc_a[r] = e - (NEQR - NTF); s.efc_b[r] = 1; }"
+                        "  // tendon frictionloss\n" if tf else "")
+                     + "    else { s.efc_kind[r] = 8; s.efc_a[r] = e - NEQJ - 3 * NEQC; s.efc_b[r] = 0; }  // tendon\n")
             i = b.index(EQ.ROWS_INSERT_AT)
             b = b[:i] + TL_ROWS + b[i:]
         elif a == EQ.JOB_OLD:
             head = ("      const bool eqr = !con && j >= ndof - NEQR;  // an equality row (forest_engine.equality)\n"
                     "      float eqvel = 0.f, eqpos = 0.f, eqjd = 0.f;\n      if (eqr) {\n"
                     "        const int e = j - (ndof - NEQR);\n        if (e < NEQJ) {  // joint\n")
-            b = _sub(b, head, JOB_TL)
+            b = _sub(b, head, _sub(JOB_TL, JOB_TF_AT, JOB_TF + JOB_TF_AT) if tf else JOB_TL)
         out.append((a, b))
+    if tf:
+        out.append(("  if (NFLOSS > 0 && r < NFLOSS) {\n    float R = 1.f / D;\n",
+                    "  if ((NFLOSS > 0 && r < NFLOSS) || F > 0.f) {  // (F > 0: a tendon frictionloss row, forest_engine.tendon)\n"
+                    "    float R = 1.f / D;\n"))
+        out.append(("  if (NFLOSS > 0 && z >= 2) {", "  if ((NFLOSS > 0 || NTF > 0) && z >= 2) {"))
     from nablaengine.forest_engine import model_hooks
     implicit = model_hooks.integrator(m) == "implicitfast"
     if actuators(m):
-        out.append(("      s.qsm[i] = act - c_damp[i] * s.qvel[i]",
+        out.append(("      s.qsm[i] = act - @@acc:dof_damping(i)@@ * s.qvel[i]",
                     "      act += tact_qfrc(s.qpos, s.qvel, ctrl, i, &aclamp, &uclamp, &clamp);  // the tendon actuators "
-                    "(forest_engine.tendon)\n      s.qsm[i] = act - c_damp[i] * s.qvel[i]"))
+                    "(forest_engine.tendon)\n      s.qsm[i] = act - @@acc:dof_damping(i)@@ * s.qvel[i]"))
     if passive(m):
-        out.append(("      s.qsm[i] = act - c_damp[i] * s.qvel[i]",
+        out.append(("      s.qsm[i] = act - @@acc:dof_damping(i)@@ * s.qvel[i]",
                     "      act += ten_qfrc(s.qpos, s.qvel, i);  // the tendons' passive force (forest_engine.tendon)\n"
-                    "      s.qsm[i] = act - c_damp[i] * s.qvel[i]"))
+                    "      s.qsm[i] = act - @@acc:dof_damping(i)@@ * s.qvel[i]"))
     if armature(m):
         out.append(("  __syncwarp();\n  SUBPROF(17);\n",
                     "  __syncwarp();\n  ten_outer(s.M, c_tarmt, c_tarm, NTA, 1.f, lane);  // tendon armature: M += a c c' "
@@ -735,7 +849,7 @@ def adj_hooks(m, src):
     for a, b in EQ.adj_hooks_connect(m, src):
         if a.startswith("template <bool DBG>\n__device__ __noinline__ void adj_limits("):
             b = _sub(b, "  adj_connect(s, lane, jtf);\n}\n", "  adj_connect(s, lane, jtf);\n  adj_tendon(s, lane, jtf);\n}\n")
-            b = ADJ_DEVICE + b
+            b = adj_device(m) + b
         elif "nlim + NEQR + c + " in b:
             b = _sub(b, "nlim + NEQR + c + ", "nlim + NEQR + tl_rows(s.q) + c + ")
         out.append((a, b))
@@ -801,13 +915,14 @@ def adj_hooks(m, src):
 
 
 def nrows_max(m):
-    """The tendon rows at most: the equality rows and 2 per limited tendon."""
-    return len(tendon_eqs(m)) + 2 * len(limited(m))
+    """The tendon rows at most: the equality rows, the frictionloss rows and 2 per limited tendon."""
+    return len(tendon_eqs(m)) + len(friction(m)) + 2 * len(limited(m))
 
 
 def solimp_powers(m):
     return ([float(np.float32(r["solimp"][4])) for r in tendon_eqs(m)]
-            + [float(np.float32(m.tendon_solimp_lim[t, 4])) for t in limited(m)])
+            + [float(np.float32(m.tendon_solimp_lim[t, 4])) for t in limited(m)]
+            + [float(np.float32(m.tendon_solimp_fri[t, 4])) for t in friction(m)])
 
 
 DEV_AT = "template <class T> struct dk_is_ptr { static constexpr bool value = false; };\n"

@@ -66,10 +66,11 @@ __device__ __forceinline__ void xfrc_apply(const float* pw, int b, const float* 
 SUBSTEP_ANCHOR = "template <int PHASE = 0, class S>\n__device__ void substep_pre(S& s, const float* ctrl, int lane, float* rec) {\n"
 FWD_CALL = "    body_force(b, Qb, Wb, ALb, Ab, ip, Fb, Nb);\n"
 FWD_XFRC = FWD_CALL + "    xfrc_apply(s.pw, b, Qb, Fb, Nb);  // (world_forces)\n"
-FWD_GRAV = ("s.A[0][k] = -c_grav[k]; }  // gravity\n", "s.A[0][k] = -s.pw[(PW_GRAV >= 0 ? PW_GRAV : 0) + k]; }  // gravity "
-            "(world_forces: the world's)\n")
-ADJ_GRAV = ("s.A[0][k] = -c_grav[k]; }\n  }\n  __syncwarp();\n",
-            "s.A[0][k] = -s.pw[(PW_GRAV >= 0 ? PW_GRAV : 0) + k]; }  // (world_forces)\n  }\n  __syncwarp();\n")
+FWD_GRAV = ("s.A[0][k] = -@@acc:gravity(k)@@; }  // gravity\n",
+            "s.A[0][k] = -@@acc:gravity(k)@@; }  // gravity (world_forces: the world's)\n")
+ADJ_GRAV = ("s.A[0][k] = -@@acc:gravity(k)@@; }\n  }\n  __syncwarp();\n",
+            "s.A[0][k] = -@@acc:gravity(k)@@; }  // (world_forces)\n  }\n  __syncwarp();\n")
+GRAV_PW = "s.pw[(PW_GRAV >= 0 ? PW_GRAV : 0) + {0}]"
 ROOT_GRAV = ("A[k] = RSUB(qa[k], c_grav[k]); }", "A[k] = RSUB(qa[k], -Ap[k]); }  /* (world_forces: Ap = -g) */")
 TREE_DOWN_END = ("  __syncwarp();\n  for (int i = lane; i < NV; i += 32) { s.Pq[i] = 0.f; s.Pv[i] = 0.f; }\n  __syncwarp();\n}\n"
                  "\n// A7")
@@ -151,6 +152,10 @@ def engine(src, m, params):
         src = _sub(src, *FWD_GRAV)
         src = _sub(src, *ADJ_GRAV)
         src = _sub(src, *ROOT_GRAV)
+        from nablaengine.features import accessors
+        if accessors.count(src, "gravity", "k") != 2:
+            raise RuntimeError(f"world_forces: gravity(k) found {accessors.count(src, 'gravity', 'k')} times, expected 2")
+        src = accessors.override(src, "gravity", GRAV_PW)
         if np.any(np.asarray(m.body_gravcomp) != 0):
             gw = "s.pw + (PW_GRAV >= 0 ? PW_GRAV : 0)"
             src = _gravcomp_gw(src, "__device__ __forceinline__ void body_force(int b,", FWD_CALL,

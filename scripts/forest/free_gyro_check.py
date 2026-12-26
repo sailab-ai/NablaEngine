@@ -19,6 +19,7 @@ One engine library per process: one scene per run (--scene), or --all (subproces
 Exit status 1 when a median exceeds its bound (fwd: engine vs MuJoCo C 1e-5; fd: 1e-4).
 """
 import argparse
+import copy
 import json
 import subprocess
 import sys
@@ -89,8 +90,47 @@ def init(m):
     return jax_ffi.init(model=m, foot_pairs=[])
 
 
+def variants(m, k, seed):
+    """k per-world inertials of the standalone free bodies (body_inertial's 7 words each: mass, principal moments, COM
+    offset): the model's scaled by 0.5 .. 2 (moments by a common factor with +-10% each, kept a valid inertia), COM
+    offsets up to 1 cm; variant 0 the model's own."""
+    from nablaengine.forest_engine import free_gyro
+    rng = np.random.default_rng(seed + 11)
+    out = []
+    for i in range(k):
+        rows = []
+        for b in free_gyro.bodies(m):
+            mass, mom = float(m.body_mass[b]), np.asarray(m.body_inertia[b], np.float64)
+            off = np.zeros(3)
+            if i:
+                f = rng.uniform(0.5, 2.0)
+                mass *= rng.uniform(0.5, 2.0)
+                while True:
+                    mm = mom * f * rng.uniform(0.9, 1.1, 3)
+                    if mm[0] + mm[1] >= mm[2] and mm[1] + mm[2] >= mm[0] and mm[0] + mm[2] >= mm[1]:
+                        break
+                mom, off = mm, rng.uniform(-0.01, 0.01, 3)
+            rows.append(np.r_[mass, mom, off])
+        out.append(np.asarray(rows, np.float32))
+    return out
+
+
+def variant_model(m, rows):
+    """A copy of m with the free bodies' inertials of rows (float32 values) and mj_setConst's derived constants."""
+    from nablaengine.forest_engine import free_gyro
+    mk = copy.deepcopy(m)
+    for b, r in zip(free_gyro.bodies(m), rows):
+        mk.body_mass[b] = float(r[0])
+        mk.body_inertia[b] = np.asarray(r[1:4], np.float64)
+        mk.body_ipos[b] = np.asarray(m.body_ipos[b], np.float32).astype(np.float64) + np.asarray(r[4:7], np.float64)
+    mujoco.mj_setConst(mk, mujoco.MjData(mk))
+    return mk
+
+
 def cmd_fwd(a, m):
     from nablaengine.forest_engine import free_gyro
+    if a.per_world:
+        return cmd_fwd_per_world(a, m)
     q, v = states(m, a.scene, a.states, a.seed)
     u = np.zeros((len(q), m.nu), np.float32)
     info = init(m)
@@ -106,6 +146,47 @@ def cmd_fwd(a, m):
             r.update(engine_vs_mjw=cc.stats(cc.rel(ve, vw)), mjw_vs_c=cc.stats(cc.rel(vw, vc)))
         ok &= r["engine_vs_c"]["median"] < 1e-5 and r["finite"]
         out[f"substeps_{n}"] = r
+    return out, ok
+
+
+def cmd_fwd_per_world(a, m):
+    """--per-world K: the free bodies' inertials per world (PhysicsParams body_inertial, invweight0 per_world), K
+    variants over the worlds (world w: variant w % K), against MuJoCo C and MuJoCo Warp on models with each variant's
+    inertials."""
+    import jax.numpy as jnp
+    from nablaengine import engines, jax_ffi
+    from nablaengine.forest_engine import free_gyro
+    from nablaengine.params import PhysicsParams
+    q, v = states(m, a.scene, a.states, a.seed)
+    B = len(q)
+    u = np.zeros((B, m.nu), np.float32)
+    bs = free_gyro.bodies(m)
+    P = PhysicsParams(("body_inertial",), inertial_bodies=tuple(int(b) for b in bs), invweight0="per_world")
+    engines.prefer_forest(m)
+    info = jax_ffi.init(model=m, foot_pairs=[], params=P)
+    var = variants(m, a.per_world, a.seed)
+    vi = np.arange(B) % a.per_world
+    blk = np.stack([np.asarray(P.pack(m.nv, body_inertial=var[i].reshape(1, -1)), np.float32).reshape(-1) for i in vi])
+    cw0 = int(info["com_words"]) - blk.shape[1]
+    com = np.concatenate([np.zeros((B, cw0), np.float32), blk], 1)
+    models = [variant_model(m, r) for r in var]
+    out, ok = dict(free_bodies=bs, variants=a.per_world), True
+    for n in a.substeps:
+        r = jax_ffi.step(jnp.asarray(q), jnp.asarray(v), jnp.zeros((B, m.nv), jnp.float32), jnp.asarray(u),
+                         jnp.ones((B,), jnp.float32), jnp.asarray(com), substeps=n, iterations=int(m.opt.iterations))
+        ve = np.asarray(r[1], np.float64)
+        vc, vw = np.zeros_like(ve), np.zeros_like(ve)
+        for i, mk in enumerate(models):
+            sel = vi == i
+            vc[sel] = c_steps(mk, q[sel], v[sel], n)[0]
+            if a.mjw_python:
+                from spatial_check import mjw_steps
+                vw[sel] = mjw_steps(mk, q[sel], v[sel], u[sel], n, a.mjw_python)
+        rr = dict(engine_vs_c=cc.stats(cc.rel(ve, vc)), finite=bool(np.isfinite(ve).all()))
+        if a.mjw_python:
+            rr.update(engine_vs_mjw=cc.stats(cc.rel(ve, vw)), mjw_vs_c=cc.stats(cc.rel(vw, vc)))
+        ok &= rr["engine_vs_c"]["median"] < 1e-5 and rr["finite"]
+        out[f"substeps_{n}"] = rr
     return out, ok
 
 
@@ -175,6 +256,8 @@ def main():
     ap.add_argument("--substeps", type=int, nargs="+", default=[1, 4])
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--mjw-python", default="", help="a Python with mujoco_warp (3.17) for the fwd reference")
+    ap.add_argument("--per-world", type=int, default=0, help="fwd: K per-world inertial variants of the free bodies "
+                    "(body_inertial) against models with each variant's inertials")
     ap.add_argument("--out", default="")
     a = ap.parse_args()
     a.states = a.states or (64 if a.cmd == "fwd" else 16)
@@ -185,7 +268,8 @@ def main():
         res, ok = {}, True
         for sc in SCENES:
             argv = [sys.executable, __file__, a.cmd, "--scene", sc, "--states", str(a.states), "--seed", str(a.seed),
-                    "--substeps", *map(str, a.substeps)] + (["--mjw-python", a.mjw_python] if a.mjw_python else [])
+                    "--substeps", *map(str, a.substeps)] + (["--mjw-python", a.mjw_python] if a.mjw_python else []) \
+                + (["--per-world", str(a.per_world)] if a.per_world else [])
             r = subprocess.run(argv, capture_output=True, text=True)
             try:
                 res[sc] = json.loads(r.stdout)

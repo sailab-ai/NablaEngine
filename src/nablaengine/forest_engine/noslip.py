@@ -40,6 +40,9 @@ def problems(m):
         out.append("equality constraints (their rows join islands and need the adjoint's split; not verified)")
     if m.ntendon:
         out.append("tendons (tendon limit / frictionloss rows; not verified)")
+    if (m.dof_frictionloss > 0).any():
+        out.append("dof frictionloss rows (dof_frictionloss > 0; the adjoint does not differentiate their noslip "
+                   "updates)")
     if m.nbody > 32:
         out.append("more than 31 bodies (forest_engine.nb64; not verified)")
     if m.nv > 64:
@@ -510,7 +513,6 @@ OFORCE_EVAL = ("    for (int r = lane; r < s.nefc; r += 32) {\n"
                "    }\n"
                "    __syncwarp();\n"
                "    const int nc = min(s.ncon, MAXCON);\n")
-LQ_PUT = "    tape_put(rec + OFF_LQ, s.L, NTRI, REC_WORDS - OFF_LQ, lane);\n"
 POST_ANCHOR = "template <class S>\n__device__ void substep_post(S& s, int iterations, int lane, int* niter_out, float* rec) {\n"
 HAND_ANCHOR = "  SimNfull big;  // k_post's state of a world whose contacts or rows exceed SimN's capacity\n"
 
@@ -531,7 +533,6 @@ def apply_forward(src, m, max_contacts=None, pairs=None):
     src = _rep(src, ZONE_BLOCK, "")
     src = _rep(src, NITER, NITER + ZONE_BLOCK + "  noslip_pass(s, lane, rec);  // (forest_engine.noslip)\n")
     src = _rep(src, OFORCE_EVAL, "    const int nc = min(s.ncon, MAXCON);  // (noslip_pass left the rows' forces)\n")
-    src = _rep(src, LQ_PUT, "    tape_put(rec + OFF_LQ, s.L, NTRI, OFF_NSQN - OFF_LQ, lane);\n")
     src = _rep(src, POST_ANCHOR, FWD_DECL + POST_ANCHOR)
     i = src.index("struct SimP {")
     j = src.index("\n};\n", i) + 4
@@ -566,7 +567,9 @@ minus r_N at a*), the latter's bias, actuator and Jacobian-value terms cancellin
           psi_e) (psi_e = phi_e - J_e lam1: the noslip cotangent beyond lam1's own);
   pass B  lam1' M(q) (a_ns - a*) (channel 2 with seed lam1, no channel 1), the contacts' geometry terms
           Psi = -sum_e (f_ns,e - f*_e) (u_e . V_lam1) + sum_t kappa_t T_t . (V_a + b V_v) (V_a of a_ns; kappa_t = 2 mu_t
-          lam2_t); no actuator, damping or limit terms.
+          lam2_t); no actuator, damping or limit terms. Its closing adj_compose (P_q, P_v onto q bar, v bar) has lambda
+          zero; the activation states' step of the general actuators (forest_engine.muscle: the activation's cotangent
+          times dact'/dact, onto ctrl) is in adj_compose too and runs in pass A only (s.ns_pass).
 Not differentiated (refused: forest_engine.noslip.problems / adjoint.cuda_source): the elliptic cone, frictionloss
 rows (the forest adjoint has none), equality and tendon rows, per-world parameters, the surrogates, terrain.
 """
@@ -1060,6 +1063,10 @@ def apply_adjoint(src, m, surrogate=False):
     src = _rep(src, PASSES_OLD, PASSES_NEW)
     src = _rep(src, COMPOSE_OLD, COMPOSE_NEW)
     src = _rep(src, SUBSTEP_ANCHOR, ADJ_DEVICE + SUBSTEP_ANCHOR)
+    from nablaengine.forest_engine import muscle
+    line = muscle.ADJ_ACT.splitlines(True)[1]
+    if line in src:
+        src = _rep(src, line, line.replace("k < NTACT;", "k < NTACT && !s.ns_pass;"))
     return src
 
 
