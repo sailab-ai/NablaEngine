@@ -337,7 +337,7 @@ __device__ __noinline__ int adj_contact_geom(int t1, int t2, int slot, const flo
     return br;
   }
   if (t1 == 1 && t2 == 2) {  // sphere-capsule: closest point A + t B of the segment, then the core
-    float axis[3], a[3], ab[3], ap[3], pt[3], gam, t;  // gam: MuJoCo Warp's 1e-6 regularizer (kept)
+    float axis[3], a[3], ab[3], ap[3], pt[3], gam, t;  // gam = max(ab . ab, 1e-30)
     zaxis_rn(q2, axis);
     const float raw = segment_point(p1, p2, axis, sz2[1], a, ab, ap, &gam, &t, pt);
     *nu = sphere_sphere(p1, sz1[0], pt, sz2[0], dist, pos, n);

@@ -698,13 +698,14 @@ __device__ __forceinline__ void capsule_end(const float* p, const float* axis, f
 
 // sphere-capsule (MuJoCo Warp's sphere_capsule): the closest point pt = a + t ab of the capsule's segment (centre p2,
 // unit axis, half length hl; a = p2 - hl axis, ab = 2 hl axis) to the sphere's centre p1, t = clamp(raw, 0, 1),
-// raw = ap . ab / gam with ap = p1 - a and MuJoCo Warp's regularizer gam = ab . ab + 1e-6; returns raw
+// raw = ap . ab / gam with ap = p1 - a and gam = ab . ab (MuJoCo Warp 3.17 projects exactly; the floor only guards a
+// capsule of zero length); returns raw
 __device__ __forceinline__ float segment_point(const float* p1, const float* p2, const float* axis, float hl, float* a,
                                                float* ab, float* ap, float* gam, float* t, float* pt) {
   for (int k = 0; k < 3; k++) {
     a[k] = RFMS(axis[k], hl, p2[k]); ab[k] = RMUL(RMUL(2.f, axis[k]), hl); ap[k] = RSUB(p1[k], a[k]);
   }
-  *gam = RADD(dot3_rn(ab, ab), 1e-6f);
+  *gam = fmaxf(dot3_rn(ab, ab), 1e-30f);
   float raw = dot3_rn(ap, ab) / *gam;
   *t = fminf(fmaxf(raw, 0.f), 1.f);
   for (int k = 0; k < 3; k++) pt[k] = RFMA(*t, ab[k], a[k]);

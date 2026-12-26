@@ -466,9 +466,9 @@ def plane_capsule(pn, pp, cp, cq, r, hl, slot, fallback=True):
     return dist, ce - pn * (r + 0.5 * dist), frame
 
 
-def sphere_capsule(sp, r1, cp, cq, r2, hl, mode=NORMAL_EXACT, eps=1e-3, reg=1e-6):
-    """Sphere at sp against a capsule: closest point of the segment (t regularized by reg = 1e-6 as MuJoCo Warp's
-    closest_segment_point), then the sphere core. reg=0 gives the exact closest point (MuJoCo C)."""
+def sphere_capsule(sp, r1, cp, cq, r2, hl, mode=NORMAL_EXACT, eps=1e-3, reg=0.0):
+    """Sphere at sp against a capsule: closest point of the segment, then the sphere core. reg = 0 (the default) is
+    the exact closest point (MuJoCo C, MuJoCo Warp 3.17's sphere_capsule and the engine); reg > 0 regularizes t."""
     axis = qrot(cq, EZ)
     a = cp - axis * hl
     ab = 2.0 * axis * hl
@@ -518,7 +518,7 @@ def capsule_capsule(p1, q1, r1, hl1, p2, q2, r2, hl2, slot=0, mode=NORMAL_EXACT,
     return dist, pos, make_frame(n)
 
 
-def collide_geoms(t1, t2, x1, q1, s1, x2, q2, s2, slot=0, mode=NORMAL_EXACT, eps=1e-3, reg=1e-6, fallback=True,
+def collide_geoms(t1, t2, x1, q1, s1, x2, q2, s2, slot=0, mode=NORMAL_EXACT, eps=1e-3, reg=0.0, fallback=True,
                   parallel_eps=None):
     """(dist, pos, frame) of contact `slot` between geoms of engine types t1 <= t2 (static) at world poses (x, q) with
     sizes s (the engine's collide_pair without the culling; the caller decides which contacts exist). reg and fallback:
