@@ -370,6 +370,8 @@ def engine(src, spec, m):
             src = src.replace(a_, b_)
     src = _sub(src, "    if (use && (zone || dbg)) {", "    if (use && (zone || dbg || s.cgt || s.cgw)) {", 1,
                "adj_contacts' gate")
+    from nablaengine.forest_engine import adj_pool
+    src = adj_pool.contact_grad(src)
     gate = re.findall(r"\n      if \(zone(?:\)| &&)[^\n]*cb = c_gbody\[PG1\(pair\)\] \| c_gbody\[PG2\(pair\)\] << 8;", src)
     if len(gate) != 1:
         raise RuntimeError(f"contact_vjp: adj_contacts' reduction gate found {len(gate)} times")

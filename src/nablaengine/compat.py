@@ -162,6 +162,7 @@ _F = [
     ("profile", "$DK_FOREST_PROFILE=1 (the forward's phase counters)"),
     ("split_cap", "$DK_FOREST_SPLIT_CAP set (k_post's shared-memory capacity)"),
     ("contact_refresh", "$DK_CONTACT_REFRESH > 1 (collision every k-th substep)"),
+    ("adj_pool", "$DK_ADJ_POOL other than 0 (the contact geometry's VJP in kernels ahead of k_adjoint)"),
     ("clamp_implicit2", "$DK_CLAMP_IMPLICIT=2"),
     ("noslip", "the model has noslip (opt.noslip_iterations > 0)"),
     ("nv_gt_64", "the model has more than 64 dofs"),
@@ -359,6 +360,8 @@ _add("Engine routing",
       dict(anchor="docs/configuration.md")),
      ("tree+contact_refresh", ("tree", "contact_refresh"), SUPPORTED,
       "a forest-engine switch: the tree engine ignores it", dict(anchor="docs/configuration.md")),
+     ("tree+adj_pool", ("tree", "adj_pool"), SUPPORTED, "a forest-engine switch: the tree engine ignores it",
+      dict(anchor="docs/configuration.md")),
      ("forest+tree_switches", ("forest", "env.tree_only"), SUPPORTED, "a tree-engine switch: the forest engine ignores "
       "it", dict(anchor="docs/engines.md")),
      ("tree+forest_switches", ("tree", "env.forest_only_model"), SUPPORTED, "a forest-engine switch: the tree engine "
@@ -860,6 +863,8 @@ _add("Forward modes and switches",
       dict(message="$DK_CONTACT_REFRESH: not with per-world fixture placements", anchor="docs/configuration.md")),
      ("contact_refresh+forest_only", ("forest", "contact_refresh", "params.forest_only"), REFUSED_NI, _REFRESH,
       dict(message="$DK_CONTACT_REFRESH: not with PhysicsParams {params.forest_only}", anchor="docs/configuration.md")),
+     ("adj_pool+metal", ("forest", "adj_pool", "metal"), REFUSED_NI, "the pool's kernels are not translated",
+      dict(message="$DK_ADJ_POOL: not with the Metal backend", anchor="docs/configuration.md")),
      ("reuse_small+tree_chol_newton", ("reuse_small", "tree_chol_newton"), SUPPORTED,
       "no effect (a RuntimeWarning; Metal's defaults silence it)", dict(anchor="docs/configuration.md")),
      ("dk_profile+adj_debug", ("dk_profile", "adj_debug"), REFUSED_TECH, "-DDK_PROFILE times the production path",
@@ -1155,6 +1160,7 @@ def _env_features():
                split_cap=bool((os.environ.get(jax_ffi.SPLIT_CAP_VAR) or "").strip()))
     v = (os.environ.get("DK_CONTACT_REFRESH") or "1").strip()
     out["contact_refresh"] = v.isdigit() and int(v) > 1
+    out["adj_pool"] = (os.environ.get("DK_ADJ_POOL") or "0").strip() != "0"
     try:
         from nablaengine.g1_engine import step
         out["clamp_implicit2"] = step.clamp_implicit()[0] == 2

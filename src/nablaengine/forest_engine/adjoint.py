@@ -1712,6 +1712,8 @@ def cuda_source(m, max_contacts=None, terrain=None, max_rows=None, params=None, 
     src = body_params.engine(src, m, params)
     from nablaengine.forest_engine import foot_offset
     src = foot_offset.engine(src, m, params, terrain)
+    from nablaengine.forest_engine import adj_pool
+    src = adj_pool.apply(src, m)
     if params and "object_size" in params.fields:
         from nablaengine.forest_engine import object_size
         src = object_size.engine(src, m, params)

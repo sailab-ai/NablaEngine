@@ -115,7 +115,7 @@ _CP_EDITS = (("    if (dot3_rn(dif, n) > c_grbound[g2]) return;",
               "    if (dot3_rn(dif, dif) > RMUL(rb, rb)) return;"))
 _THRESH = re.compile(r"if \((dist|d4\[i\]) < 0\.f\) (add_contact|add_sphere_contact)\(s, pair, ")
 _PARALLEL = "        if (dist <= 0.f) {\n"
-_REPLAY = re.compile(r"\n( *)const int br = adj_pair_geom(_aux)?\(pair, slot, (s\.taux\[c\], )?s\.gx, s\.gq, &d, p, "
+_REPLAY = re.compile(r"\n( *)const int br = (?:agp \? agp_br : )?adj_pair_geom(_aux)?\(pair, slot, (s\.taux\[c\], )?s\.gx, s\.gq, &d, p, "
                      r"fr, &nu, nullptr, nullptr[^\n]*\);\n")
 
 

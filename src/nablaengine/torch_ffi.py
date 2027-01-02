@@ -241,6 +241,9 @@ def build(arch, model_dir=None, model=None, foot_pairs=None, set_current=True, t
                           contact_forces=contact_forces, capacity_diag=capacity_diag, foot_pairs=fp)
     rec = lay.rec_words
     units["dk_torch.cu"], defines["dk_torch.cu"] = _torch_unit(m, rec), []
+    if E.forest:
+        from nablaengine._optional import FOREST, load as _load
+        _load("nablaengine.forest_engine", FOREST, "adj_pool").library(units, "dk_torch.cu")
     if capacity_diag:
         from nablaengine._optional import FOREST, load as _load
         _capd = _load("nablaengine.forest_engine", FOREST, "capacity_diag")

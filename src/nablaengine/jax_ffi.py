@@ -1488,6 +1488,9 @@ def library_sources(m, foot_pairs, forward_unit=False, target=None, terrain=None
         _cvjp.units(units, cspec, len(VARIANTS))
     if _capd is not None:
         units["dk_ffi.cu"] = _capd.ffi(units["dk_ffi.cu"])
+    if E.forest:
+        from nablaengine._optional import FOREST, load as _load
+        _load("nablaengine.forest_engine", FOREST, "adj_pool").library(units, "dk_ffi.cu")
     if rollout:
         from nablaengine import rollout as _ro
         _ro.edit_units(units, fp, fused, lay.com_words, seq=_ro.seq_mode())
@@ -1529,6 +1532,30 @@ def _act_info(m, bam):
                                                                "frictionloss", "ilim")})
                           for i, (pp, c) in enumerate(bam.dofs)]
     return dict(act_words=lay.act_words, act_layout=lay.act(), bam=info)
+
+
+_POOL_DONE = set()
+
+
+def _pool_reserve(B, substeps):
+    """(forest_engine.adj_pool) the pool's memory for B worlds and substeps on every JAX GPU device, at trace time (outside
+    any graph capture)."""
+    import jax
+    lib = _STATE["lib"]
+    key = (id(lib), int(B), int(substeps))
+    if key in _POOL_DONE:
+        return
+    f = getattr(lib, f"{_tag(FWD_VARIANT)}_apool_bytes")
+    f.restype = ctypes.c_longlong
+    f.argtypes = [ctypes.c_int, ctypes.c_int]
+    lib.dk_apool_reserve.argtypes = [ctypes.c_int, ctypes.c_longlong]
+    nb = int(f(int(B), int(substeps)))
+    for d in jax.local_devices():
+        if d.platform == "gpu":
+            rc = lib.dk_apool_reserve(int(d.local_hardware_id), nb)
+            if rc:
+                raise RuntimeError(f"nablaengine.jax_ffi: the adjoint pool's {nb} bytes on {d}: CUDA error {rc}")
+    _POOL_DONE.add(key)
 
 
 def _noslip_pairs(m, foot_pairs, spec):
@@ -1969,7 +1996,8 @@ def init(model_dir=None, model=None, foot_pairs=None, terrain=None, com_body=Non
                     arch_flags=dict(forward=fwd_flags, adjoint=adj_flags), forward_defines=fwd_defines,
                     forward_unit=FWD_UNIT if split else _tag(FWD_VARIANT),
                     forward="fused" if "-DDK_SPLIT=0" in fwd_defines else "split",
-                    **_split_cap_info(fwd_defines), **({"ffi_cmdbuf": True} if cmdbuf_mode() else {}))
+                    **_split_cap_info(fwd_defines), **({"ffi_cmdbuf": True} if cmdbuf_mode() else {}),
+                    **({"adj_pool": True} if hasattr(lib, "dk_apool_reserve") else {}))
         if unit_arch or arch in cuda.N7_VIRTUAL:
             info["front_end"] = {k: cuda.nvvm_version(cuda.virtual_arch(u, arch) or "compute_" + arch[3:])
                                  for k, u in (("forward", "forward"), ("adjoint", None))}
@@ -2400,6 +2428,8 @@ def backward(tape, friction, com, g_qpos, g_qvel, *, substeps=SUBSTEPS, clamp_kv
     gw = nu + (npw + 1 if npw else 0) + nov + nom
     outs = [jax.ShapeDtypeStruct((B, nq), f32), jax.ShapeDtypeStruct((B, nv), f32),
             jax.ShapeDtypeStruct((B, gw), f32), jax.ShapeDtypeStruct((B,), jnp.int32)]
+    if lib.get("adj_pool"):
+        _pool_reserve(B, substeps)
     if g_contacts is not None:
         if not lib.get("contact_grad"):
             raise ValueError("nablaengine.jax_ffi: g_contacts needs a library built with init(contact_grad=True)")

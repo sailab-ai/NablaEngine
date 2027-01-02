@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Forest engine: `DK_ADJ_POOL` (default `0`: the same code) moves the backward's contact geometry of box, cylinder and
+  mesh pairs into kernels of its own ahead of `k_adjoint`. The forward is unchanged; the gradients are bitwise the
+  default's, for box-box and mesh pairs to rounding. Metal builds refuse it.
+  `scripts/forest/adj_pool_check.py`.
+
 ## 1.1.0 (2026-12-26)
 
 - Fix (forest engine): a contact capacity above 128 (e.g. `max_contacts=192, max_rows=832`) faulted in `k_post` on

@@ -6,7 +6,7 @@ Which combinations of build options, engines, backends, interfaces, environment 
 
 Status: `refused-not-implemented` (not built or not verified yet), `refused-technical` (the combination cannot work as built), `unverified-allowed` (allowed, not verified), `supported` (listed where a neighbouring combination is refused, or where an option is ignored). Kind: `build` (refused when the library is made), `call` (refused by a call's arguments), `compile` (an nvcc `#error`), `model` (the model's structure, refused by the module named under Guard). Guard `compat` means `compat.check` refuses it; a file means that module refuses it too, and `compat.check` also does where every key is derived (Checked: yes). A key `!k` means "without k".
 
-244 entries: 154 refused-not-implemented, 52 refused-technical, 6 unverified-allowed, 32 supported.
+246 entries: 155 refused-not-implemented, 52 refused-technical, 6 unverified-allowed, 33 supported.
 
 ## Engine routing
 
@@ -28,6 +28,7 @@ Status: `refused-not-implemented` (not built or not verified yet), `refused-tech
 | `tree+profile` | `tree` + `profile` | tree | any | any | supported | build | a forest-engine switch: the tree engine ignores it (jax_ffi.read_profile says so) | - | - | docs/configuration.md |
 | `tree+split_cap` | `tree` + `split_cap` | tree | any | any | supported | build | a forest-engine switch: the tree engine ignores it | - | - | docs/configuration.md |
 | `tree+contact_refresh` | `tree` + `contact_refresh` | tree | any | any | supported | build | a forest-engine switch: the tree engine ignores it | - | - | docs/configuration.md |
+| `tree+adj_pool` | `tree` + `adj_pool` | tree | any | any | supported | build | a forest-engine switch: the tree engine ignores it | - | - | docs/configuration.md |
 | `forest+tree_switches` | `forest` + `env.tree_only` | forest | any | any | supported | build | a tree-engine switch: the forest engine ignores it | - | - | docs/engines.md |
 | `tree+forest_switches` | `tree` + `env.forest_only_model` | tree | any | any | supported | build | a forest-engine switch: the tree engine ignores it | - | - | docs/engines.md |
 | `tree+dist_query` | `tree` + `dist_query` | tree | any | dist_query | refused-not-implemented | build | none stated | compat | yes |  |
@@ -213,6 +214,7 @@ Status: `refused-not-implemented` (not built or not verified yet), `refused-tech
 | `contact_refresh+contact_surrogate` | `forest` + `contact_refresh` + `contact_surrogate` | forest | any | any | refused-not-implemented | build | its text hooks do not find their anchors in the other feature's text (a build-time assertion) | compat | yes | docs/configuration.md |
 | `contact_refresh+fixtures` | `forest` + `contact_refresh` + `fixtures` | forest | any | any | refused-not-implemented | build | its text hooks do not find their anchors in the other feature's text (a build-time assertion) | compat | yes | docs/configuration.md |
 | `contact_refresh+forest_only` | `forest` + `contact_refresh` + `params.forest_only` | forest | any | any | refused-not-implemented | build | its text hooks do not find their anchors in the other feature's text (a build-time assertion) | compat | yes | docs/configuration.md |
+| `adj_pool+metal` | `forest` + `adj_pool` + `metal` | forest | metal | any | refused-not-implemented | build | the pool's kernels are not translated | compat | yes | docs/configuration.md |
 | `reuse_small+tree_chol_newton` | `reuse_small` + `tree_chol_newton` | any | any | any | supported | build | no effect (a RuntimeWarning; Metal's defaults silence it) | - | - | docs/configuration.md |
 | `dk_profile+adj_debug` | `dk_profile` + `adj_debug` | any | any | any | refused-technical | compile | -DDK_PROFILE times the production path | forest_engine/adjoint.py | - |  |
 | `adj_debug+noslip` | `adj_debug` + `noslip` | any | any | any | refused-not-implemented | compile | none stated | forest_engine/noslip.py | - |  |
@@ -359,6 +361,7 @@ Status: `refused-not-implemented` (not built or not verified yet), `refused-tech
 | `profile` | $DK_FOREST_PROFILE=1 (the forward's phase counters) | yes |
 | `split_cap` | $DK_FOREST_SPLIT_CAP set (k_post's shared-memory capacity) | yes |
 | `contact_refresh` | $DK_CONTACT_REFRESH > 1 (collision every k-th substep) | yes |
+| `adj_pool` | $DK_ADJ_POOL other than 0 (the contact geometry's VJP in kernels ahead of k_adjoint) | yes |
 | `clamp_implicit2` | $DK_CLAMP_IMPLICIT=2 | yes |
 | `noslip` | the model has noslip (opt.noslip_iterations > 0) | yes |
 | `nv_gt_64` | the model has more than 64 dofs | yes |
